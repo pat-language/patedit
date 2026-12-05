@@ -159,15 +159,14 @@ A buffer with unsaved edits whose file changed on disk (`k` keeps yours,
 ## Usage
 
 ```
-git clone https://github.com/pat-language/patty
 git clone https://github.com/pat-language/patedit
 cd patedit
 pat build --release                 # target/release/patedit
 target/release/patedit [options] [directory]
 ```
 
-patedit finds patty beside it (`../patty`). Or `pat run [options]
-[directory]` from the repository. The
+pat 0.7.4 or later fetches patty on the first build. Or `pat run
+[options] [directory]` from the repository. The
 directory (default: the current one) is the project.
 
 | option | |
