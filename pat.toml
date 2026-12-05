@@ -5,7 +5,7 @@ description = "a terminal code editor for watching coding agents work: three pan
 
 # the pat commit patedit is built and checked with
 [pat]
-commit = "7ecb7ee"
+commit = "3087bf1"
 
 [dependencies]
 patty = { path = "../patty/src" }
@@ -34,6 +34,9 @@ c = [
 ]
 include = ["native/vendor/tree-sitter/include", "native/vendor/tree-sitter/src"]
 cflags = "-std=c11 -w -D_DEFAULT_SOURCE"
+# libdl: pat's runtime looks BLAS up with dlsym, which glibc before 2.34
+# keeps in libdl (Debian 11, Ubuntu 20.04)
+libs = ["dl"]
 # parsers in plain C, and patty's native says the same: `pat test` forks
 # its tests from one compile (without this line each test starts a fresh
 # process)

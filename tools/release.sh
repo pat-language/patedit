@@ -58,7 +58,7 @@ echo "== release $tag"
 prev=$(git describe --tags --abbrev=0 2>/dev/null || true)
 notes="patedit $version, built with pat $(grep '^commit' pat.toml | cut -d'"' -f2).
 
-Binaries: macOS ARM64 ($host) and Linux x86-64 (glibc 2.39 or later). Unpack one and put \`patedit\` on your PATH:
+Binaries: macOS ARM64 ($host) and Linux x86-64 (glibc 2.31 or later). Unpack one and put \`patedit\` on your PATH:
 
 \`\`\`
 tar xzvf patedit-$version-$host.tar.gz

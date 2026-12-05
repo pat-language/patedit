@@ -159,12 +159,15 @@ A buffer with unsaved edits whose file changed on disk (`k` keeps yours,
 ## Usage
 
 ```
-cd ~/src/patedit
+git clone https://github.com/pat-language/patty
+git clone https://github.com/pat-language/patedit
+cd patedit
 pat build --release                 # target/release/patedit
 target/release/patedit [options] [directory]
 ```
 
-or `pat run [options] [directory]` from the repository. The
+patedit finds patty beside it (`../patty`). Or `pat run [options]
+[directory]` from the repository. The
 directory (default: the current one) is the project.
 
 | option | |
@@ -186,8 +189,8 @@ against their SHA-256) into `native/vendor/`, which git leaves out.
 
 Each GitHub release carries the binaries: macOS ARM64
 (`patedit-<version>-aarch64-apple-darwin.tar.gz`) and Linux x86-64
-(`patedit-<version>-x86_64-unknown-linux-gnu.tar.gz`, glibc 2.39 or
-later), with `SHA256SUMS`. Unpack one and put `patedit` on your PATH:
+(`patedit-<version>-x86_64-unknown-linux-gnu.tar.gz`, glibc 2.31 or
+later: Debian 11, Ubuntu 20.04 and newer), with `SHA256SUMS`. Unpack one and put `patedit` on your PATH:
 
 ```
 tar xzvf patedit-<version>-aarch64-apple-darwin.tar.gz
