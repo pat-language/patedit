@@ -5,7 +5,7 @@ description = "a terminal code editor for watching coding agents work: three pan
 
 # the pat commit patedit is built and checked with
 [pat]
-commit = "92eaace"
+commit = "7ecb7ee"
 
 [dependencies]
 patty = { path = "../patty/src" }
