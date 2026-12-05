@@ -1,0 +1,7 @@
+[package]
+name = "patedit_bench"
+entry = "walk.pat"
+description = "patedit benchmarks"
+
+[dependencies]
+patedit = { path = "../src" }

@@ -1,0 +1,9 @@
+[pat]
+commit = "92eaace"
+
+[package]
+name = "patedit_tests"
+description = "patedit tests (headless)"
+
+[dependencies]
+patedit = { path = "../src" }

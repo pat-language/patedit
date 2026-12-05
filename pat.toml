@@ -1,0 +1,40 @@
+[package]
+name = "patedit"
+entry = "src/main.pat"
+description = "a terminal code editor for watching coding agents work: three panes with tabs, embedded terminals, follow mode"
+
+# the pat commit patedit is built and checked with
+[pat]
+commit = "92eaace"
+
+[dependencies]
+patty = { path = "../patty/src" }
+
+# the native library: tree-sitter and the highlighting glue, in C
+[native]
+lib = "patedit_native"
+# tree-sitter and the grammars (tools/vendor.sh fetches them) with the
+# highlighting glue
+c = [
+    "native/hl.c",
+    "native/vendor/queries.c",
+    "native/vendor/tree-sitter/src/lib.c",
+    "native/vendor/tree-sitter-rust/src/parser.c",
+    "native/vendor/tree-sitter-rust/src/scanner.c",
+    "native/vendor/tree-sitter-python/src/parser.c",
+    "native/vendor/tree-sitter-python/src/scanner.c",
+    "native/vendor/tree-sitter-md/tree-sitter-markdown/src/parser.c",
+    "native/vendor/tree-sitter-md/tree-sitter-markdown/src/scanner.c",
+    "native/vendor/tree-sitter-md/tree-sitter-markdown-inline/src/parser.c",
+    "native/vendor/tree-sitter-md/tree-sitter-markdown-inline/src/scanner.c",
+    "native/vendor/tree-sitter-toml-ng/src/parser.c",
+    "native/vendor/tree-sitter-toml-ng/src/scanner.c",
+    "native/vendor/tree-sitter-yaml/src/parser.c",
+    "native/vendor/tree-sitter-yaml/src/scanner.c",
+]
+include = ["native/vendor/tree-sitter/include", "native/vendor/tree-sitter/src"]
+cflags = "-std=c11 -w -D_DEFAULT_SOURCE"
+# parsers in plain C, and patty's native says the same: `pat test` forks
+# its tests from one compile (without this line each test starts a fresh
+# process)
+fork_safe = "true"

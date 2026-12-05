@@ -1,0 +1,10 @@
+target/
+build/
+native/target/
+.patedit/
+*.bin
+*.bin.*
+temp/
+.vscode/
+dist/
+native/vendor/
