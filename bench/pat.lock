@@ -1,0 +1,15 @@
+# written by pat; edit pat.toml instead
+
+[[requirement]]
+name = "patty"
+url = "github.com/pat-language/patty"
+tag = "v0.1.0"
+dir = ""
+
+[[package]]
+name = "patty"
+url = "github.com/pat-language/patty"
+git = "https://github.com/pat-language/patty"
+version = "v0.1.0"
+commit = "a11f9e88969ec6b13554abcefe223a14a0bd14f8"
+dir = ""
