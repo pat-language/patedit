@@ -5,7 +5,7 @@ description = "a terminal code editor for watching coding agents work: three pan
 
 # the pat commit patedit is built and checked with
 [pat]
-commit = "1805943"
+commit = "3afed9c"
 version = "0.7.4"         # the oldest pat it supports
 
 [dependencies]
