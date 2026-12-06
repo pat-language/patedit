@@ -200,6 +200,15 @@ On macOS, a binary downloaded with a browser is quarantined, and
 patedit is not signed: if macOS refuses to run it, clear the flag once
 with `xattr -d com.apple.quarantine /usr/local/bin/patedit`.
 
+If instead the shell reports `Killed: 9` the instant patedit starts
+(even on `--help`), that is not a broken build: an endpoint-protection
+agent (e.g. Bitdefender) killed the process while scanning the new,
+unsigned file and cached the verdict against that file. Re-copy the
+binary so it is a fresh file — `cp patedit /usr/local/bin/patedit.new
+&& mv /usr/local/bin/patedit.new /usr/local/bin/patedit` — and run it
+again; if it is still killed on the very first launch, wait for the
+scan to finish and run it once more, or add an exclusion for patedit.
+
 `tools/release.sh <version>` makes a release from a Mac: it checks that
 `main` is clean and pushed, fetches the C sources (`tools/vendor.sh`),
 runs the tests, builds the macOS binary and
