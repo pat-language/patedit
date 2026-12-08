@@ -11,7 +11,8 @@ Mac: /opt/homebrew (3 350 files, a 233-line .gitignore) 33 ms, 10 us a
 file; ~/.cargo/registry/src (37 555 files) 509 ms, 14 us a file.
 """
 
-from std.process import argv, exit
+from std.args import argv
+from std.io import exit
 from patedit.watcher import walk
 
 def main():

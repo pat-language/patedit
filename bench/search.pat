@@ -7,7 +7,7 @@ tree lists (the watcher's walk).
     cd bench && pat run search.pat ~/src/pat -- def some_rare_word
 """
 
-from std.process import argv
+from std.args import argv
 from patedit.watcher import walk
 from patedit.search import search_start, search_poll
 
