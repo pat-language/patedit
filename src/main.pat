@@ -21,8 +21,6 @@ Options:
     --shell CMD     the shell tab's command (default: $SHELL)
     --fresh         ignore the saved state
     --no-agent      no agent tab on a fresh start (a shell only)
-    --open-server   no editor: on your own machine, open the files that
-                    patedit on an ssh server sends (README: Remote files)
     --server-binary PATH
                     the server binary to copy to a host (development;
                     or $PATEDIT_SERVER_BINARY): default, the one carried
@@ -41,10 +39,9 @@ aliases and functions of its rc file are found.
 from std.args import argv
 from std.process import env_var
 from patty.term import open_terminal, TermError, Terminal, headless
-from app import App, Options, new_app, new_app_on, open_socket
+from app import App, Options, new_app, new_app_on
 from server import serve_start, serve_wake, serve_stop
 from serve import serve_main, attach_main, list_main
-from opener import open_serve
 from transport import Link, stream_link
 from stream import new_port
 from remote import parse_target, deploy, attach_argv, host_projects, pick_project, SSH_BATCH
@@ -103,13 +100,9 @@ def main() -> int throws TermError:
             fresh = true
         elif a == "--no-agent":
             no_agent = true
-        elif a == "--open-server":
-            var err = open_serve(open_socket())
-            print("patedit: " + err)
-            return 1
         elif a == "-h" or a == "--help":
             print(
-                "usage: patedit [--agent CMD] [--resume CMD] [--shell CMD] [--fresh] [--no-agent] [--server-binary PATH] [directory | host:directory | host:] | patedit --open-server",
+                "usage: patedit [--agent CMD] [--resume CMD] [--shell CMD] [--fresh] [--no-agent] [--server-binary PATH] [directory | host:directory | host:]",
             )
             return 0
         elif a.starts_with("-"):
@@ -132,6 +125,7 @@ def main() -> int throws TermError:
     # joined to it by the protocol in memory
     serve_start(root)
     var app = new_app(root, opts)
+    app.clip_system = true
     var histories: list[str] = []
     var restored = false
     if fresh:
@@ -250,6 +244,7 @@ def run_attached(
     """
     var root = link.root()
     var app = new_app_on(root, opts, move link)
+    app.clip_system = true
     t.ctrl_c_quits = false
     t.tab_focus = false
     t.set_title("patedit " + root)

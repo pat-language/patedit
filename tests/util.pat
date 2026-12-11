@@ -26,12 +26,11 @@ def __random_name(prefix: str) -> str:
     return name
 
 def sandbox():
-    """Point `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` at a fresh directory
-    under /tmp/patedit-tests, once per test (each test is its own
-    process), so the agents' list and the state files stay out of the
-    user's own, `$PATEDIT_OPENER` at `true` and `$PATEDIT_OPEN_SOCKET` at
-    no socket, so no test starts the system's application for a binary
-    file."""
+    """Point `$XDG_CONFIG_HOME`, `$XDG_STATE_HOME` and `$XDG_CACHE_HOME` at
+    a fresh directory under /tmp/patedit-tests, once per test (each test
+    is its own process), so the agents' list, the state files and the
+    pasted images stay out of the user's own, and `$PATEDIT_OPENER` at
+    `true`, so no test starts the system's application for a file."""
     var base = "/tmp/patedit-tests/"
     if env_var("XDG_STATE_HOME").unwrap_or("").starts_with(base):
         return
@@ -39,10 +38,9 @@ def sandbox():
     mkdir_p(dir)
     set_env("XDG_CONFIG_HOME", dir + "/config")
     set_env("XDG_STATE_HOME", dir + "/state")
-    # a binary file opened hands itself to no real application, and over
-    # ssh to no forwarded socket of the user's machine
+    set_env("XDG_CACHE_HOME", dir + "/cache")
+    # a file opened hands itself to no real application
     set_env("PATEDIT_OPENER", "true")
-    set_env("PATEDIT_OPEN_SOCKET", dir + "/no-open.sock")
 
 def state_of(root: str) -> str:
     """A project's state directory, in the test's sandbox.

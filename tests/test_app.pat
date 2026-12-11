@@ -6,7 +6,6 @@ from std.time import perf_counter
 from patty.term import headless
 from patedit.doc import Pos
 from patedit.watcher import watch_scan
-from patedit.opener import open_serve
 from patedit.files import mkdir_p
 from util import scratch, editor, frames
 
@@ -286,43 +285,6 @@ def test_binary_files_open_with_the_system_application():
     set_env("PATEDIT_OPENER", "false")
     assert a.open_file("slides.pdf") == -1
     assert a.message.contains("cannot open slides.pdf")
-
-def test_binary_files_over_ssh_open_on_the_users_machine():
-    """Over ssh, with the `--open-server` socket forwarded, a binary file
-    (and a web address) goes through it and opens on the user's machine;
-    a socket nobody answers on is reported."""
-    var root = scratch([("notes.txt", "hello\n")])
-    run_process(["sh", "-c", "printf '%%PDF-1.4\\000\\001' > " + root + "/deck.pptx"])
-    write_file(root + "/opener.sh", "#!/bin/sh\necho \"$1\" >> " + root + "/opened.log\n")
-    run_process(["chmod", "+x", root + "/opener.sh"])
-    var a = editor(root)
-    var t = headless(80, 24)
-    frames(a, t)
-    # the server, here, opens with the recording opener
-    set_env("PATEDIT_OPENER", root + "/opener.sh")
-    var sock = root + "/open.sock"
-    # four connections: the probe of the second call, the file, the two
-    # addresses
-    assert open_serve(sock, 4) == ""
-    assert open_serve(sock, 4).contains("already listens")
-    set_env("PATEDIT_OPEN_SOCKET", sock)
-    set_env("SSH_CONNECTION", "10.0.0.1 50000 10.0.0.2 22")
-    assert a.open_file("deck.pptx") == -1
-    assert a.message.contains("opened deck.pptx on your machine")
-    var got = read_file(root + "/opened.log").unwrap().trim()
-    assert got.contains("/patedit-open/")
-    assert got.ends_with("/deck.pptx")
-    assert read_file(got).unwrap_or("") == read_file(root + "/deck.pptx").unwrap_or("x")
-    # a web address goes the same way; anything else is refused there
-    a.open_external("https://example.org/", "https://example.org/")
-    assert read_file(root + "/opened.log").unwrap().contains("https://example.org/")
-    a.open_external("ftp://example.org/", "ftp://example.org/")
-    assert a.message.contains("only http, https and mailto")
-    # a socket left without its server
-    write_file(root + "/stale.sock", "")
-    set_env("PATEDIT_OPEN_SOCKET", root + "/stale.sock")
-    assert a.open_file("deck.pptx") == -1
-    assert a.message.contains("cannot open deck.pptx on your machine")
 
 def test_new_file_and_folder_and_empty_folders():
     """New file and New folder prompt in the palette, under the tree's

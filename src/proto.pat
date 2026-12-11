@@ -82,11 +82,37 @@ K_BYE = "D"
 # versions do not talk)
 PROTO = "1"
 
+# the transfers (a file fetched to the user's machine, an image pasted to
+# the server) go in parts of this many bytes, one request each
+CHUNK = 262144
+
+# the largest file fetched to the user's machine (512 MiB)
+FETCH_MAX = 536870912
+
+# the largest image pasted (64 MiB)
+PASTE_MAX = 67108864
+
 # patedit's version: a remote host's server binary is kept under
 # ~/.cache/patedit/<VERSION>/ (tools/release.sh checks it is the release's)
 VERSION = "0.4.0"
 
 # ---- the field encoding ---------------------------------------------------
+
+def raw_slice(s: str, a: int, b: int) -> str:
+    """The bytes between two byte offsets of a text, wherever they fall: a
+    field may hold any bytes (a part of a file, of an image), where
+    `byte_slice` wants both offsets between characters.
+
+    s: the text.
+    a: the first byte (0 <= a <= b).
+    b: past the last (b <= s.byte_len()).
+    returns: the bytes.
+    """
+    if b <= a:
+        return ""
+    unsafe:
+        return __str_make(s.text_ptr().offset(a), b - a)
+    return ""
 
 @clone
 class Writer:
@@ -175,7 +201,7 @@ class Reader:
         if c >= n or c + 1 + len_ > n:
             self.at = n
             return ""
-        var v = self.src.byte_slice(c + 1, c + 1 + len_)
+        var v = raw_slice(self.src, c + 1, c + 1 + len_)
         self.at = c + 1 + len_
         return v
 
@@ -205,7 +231,7 @@ class Reader:
 
         returns: their text.
         """
-        return self.src.byte_slice(self.at, self.src.byte_len())
+        return raw_slice(self.src, self.at, self.src.byte_len())
 
 def frame(kind: str, content: str) -> str:
     """A message as it travels: its length, its kind, its content.
@@ -229,7 +255,7 @@ def unframe(f: str) -> (str, str):
     var n = f.byte_slice(0, c).parse_int().unwrap_or(-1)
     if n < 1 or c + 1 + n != f.byte_len():
         return ("", "")
-    return (f.byte_slice(c + 1, c + 2), f.byte_slice(c + 2, f.byte_len()))
+    return (raw_slice(f, c + 1, c + 2), raw_slice(f, c + 2, f.byte_len()))
 
 def split_frames(buf: str) -> (list[str], str):
     """The whole frames at the start of a byte stream (a stream transport
@@ -250,9 +276,9 @@ def split_frames(buf: str) -> (list[str], str):
             c += 1
         if c >= n or c + 1 + len_ > n:
             break
-        out.append(buf.byte_slice(at, c + 1 + len_))
+        out.append(raw_slice(buf, at, c + 1 + len_))
         at = c + 1 + len_
-    return (out, buf.byte_slice(at, n))
+    return (out, raw_slice(buf, at, n))
 
 # ---- the data the messages carry ------------------------------------------
 

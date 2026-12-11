@@ -174,9 +174,10 @@ def test_encodings():
     assert encode_mouse(m, 0, 0, MODE_MOUSE_CLICK) == "\x1b[M !!"
 
 def test_clipboard_and_scrollback():
-    """What the program puts on the clipboard (OSC 52) reaches patedit's
-    and the outer terminal's; the wheel scrolls the history back, typing
-    returns to the live screen."""
+    """What the program puts on the clipboard (OSC 52) is asked about in
+    the status bar: Esc refuses it, Enter puts it on patedit's and the
+    outer terminal's clipboard; a copy over 64 KiB is refused unasked. The
+    wheel scrolls the history back, typing returns to the live screen."""
     var root = scratch([("a.txt", "x\n")])
     var a = editor(root, true)
     var t = headless(100, 30)
@@ -186,17 +187,53 @@ def test_clipboard_and_scrollback():
     a.term_active = 1
     a.focus = "term"
     frames(a, t)
-    t.send_text("printf '\\033]52;c;aGVsbG8=\\a'; seq 1 200; echo E\"\"ND")
+    # refused: the clipboard stays, the Esc never reaches the shell
+    a.clipboard = "before"
+    t.send_text("printf '\\033]52;c;aGVsbG8=\\a'")
     t.send("enter")
-    assert wait_screen(a, t, "END")
     var waited = 0
-    while a.clipboard != "hello" and waited < 250:
+    while a.clip_ask[0] < 0 and waited < 250:
         frames(a, t)
         sleep_ms(20)
         waited += 1
+    assert a.clip_ask[1] == "hello"
+    frames(a, t)
+    var bar = t.screen().split("\n")[29]
+    assert bar.contains("copies \"hello\" (5 bytes, 1 line): Enter puts it on the clipboard, Esc refuses"), bar
+    t.send("esc")
+    frames(a, t)
+    assert a.clip_ask[0] < 0
+    assert a.clipboard == "before"
+    assert a.message.contains("refused")
+    t.flush()
+    assert not t.take_output().contains("\x1b]52;c;")
+    # accepted
+    t.send_text("printf '\\033]52;c;aGVsbG8=\\a'; seq 1 200; echo E\"\"ND")
+    t.send("enter")
+    assert wait_screen(a, t, "END")
+    waited = 0
+    while a.clip_ask[0] < 0 and waited < 250:
+        frames(a, t)
+        sleep_ms(20)
+        waited += 1
+    t.send("enter")
+    frames(a, t)
     assert a.clipboard == "hello"
     t.flush()
     assert t.take_output().contains("\x1b]52;c;aGVsbG8=")
+    # over 64 KiB: refused without a question (90000 base64 digits decode
+    # to 67500 bytes)
+    t.send_text("printf '\\033]52;c;'; head -c 90000 /dev/zero | tr '\\0' A; printf '\\a'; echo D\"\"ONE")
+    t.send("enter")
+    assert wait_screen(a, t, "DONE")
+    waited = 0
+    while not a.message.contains("over 64 KiB") and waited < 250:
+        frames(a, t)
+        sleep_ms(20)
+        waited += 1
+    assert a.message.contains("a program's copy refused: 67500 bytes, over 64 KiB"), a.message
+    assert a.clip_ask[0] < 0
+    assert a.clipboard == "hello"
     var r = a.term_rect
     t.send_mouse("press", "wheel_up", r.x + 5, r.y + 3)
     t.send_mouse("press", "wheel_up", r.x + 5, r.y + 3)

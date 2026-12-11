@@ -22,7 +22,7 @@ again at once what was not acknowledged.
 from std.sync import Arc, Mutex, Atomic
 from std.time import perf_counter, time_ns
 from std.crypto import random_bytes
-from proto import Writer, Reader, frame, unframe, split_frames, K_ACK, K_HELLO, K_BYE, PROTO
+from proto import Writer, Reader, frame, unframe, split_frames, raw_slice, K_ACK, K_HELLO, K_BYE, PROTO
 
 extern "C":
     fn pe_poll(fds: ptr[int], events: ptr[int], n: int, timeout_ms: int) -> int
@@ -39,6 +39,10 @@ extern "C":
     fn pe_detach() -> int
     fn pe_kill(pid: int, sig: int) -> int
     fn pe_getpid() -> int
+    fn pe_open_file(path: str, how: int) -> int
+    fn pe_pread(fd: int, buf: ptr[uint8], n: int, off: int) -> int
+    fn pe_pwrite(fd: int, s: str, start: int, n: int, off: int) -> int
+    fn pe_regular_size(path: str) -> int
     fn __c_pat_proc_spawn(args: str, cwd: str, env: str, out: ptr[int]) -> int
     fn __c_pat_proc_poll(pid: int) -> int
 
@@ -244,6 +248,69 @@ def my_pid() -> int:
         return pe_getpid()
     return 0
 
+# ---- files read and written at an offset (the transfers) -------------
+
+# file_open's ways: read, create a new file (0600), write an existing one
+FILE_READ = 0
+FILE_NEW = 1
+FILE_WRITE = 2
+
+def file_open(path: str, how: int) -> int:
+    """Open a file for a transfer (closed on exec; writing never follows
+    a link).
+
+    path: the file.
+    how: FILE_READ, FILE_NEW (an existing file is an error) or
+        FILE_WRITE.
+    returns: the descriptor, or -errno.
+    """
+    unsafe:
+        return pe_open_file(path, how)
+    return -1
+
+def file_read_at(fd: int, off: int, most: int) -> (int, str):
+    """Read a file's bytes at an offset.
+
+    fd: the descriptor.
+    off: the offset.
+    most: the most bytes to read.
+    returns: the count (0 at the end, -errno on an error) and the bytes
+        (any bytes: the text is not UTF-8 checked).
+    """
+    var got = 0
+    var s = ""
+    unsafe:
+        var buf: ptr[uint8] = alloc(max(1, most))
+        got = pe_pread(fd, buf, most, off)
+        if got > 0:
+            s = __str_make(buf, got)
+        buf.free()
+    return (got, s)
+
+def file_write_at(fd: int, s: str, off: int) -> int:
+    """Write all of a text's bytes at an offset in a file.
+
+    fd: the descriptor.
+    s: the bytes.
+    off: the offset.
+    returns: 0, or -errno.
+    """
+    if s.byte_len() == 0:
+        return 0
+    unsafe:
+        return pe_pwrite(fd, s, 0, s.byte_len(), off)
+    return -1
+
+def regular_size(path: str) -> int:
+    """A regular file's size (a link followed).
+
+    path: the file.
+    returns: the size, -1 when the path is not a regular file.
+    """
+    unsafe:
+        return pe_regular_size(path)
+    return -1
+
 def spawn_piped(argv: list[str]) -> (int, int, int, int):
     """Start a program, its stdin, stdout and stderr on pipes (the
     program found on PATH when its name has no slash).
@@ -394,7 +461,8 @@ class Wire:
             self.outq = ""
             self.out_at = 0
         elif self.out_at > 1000000:
-            self.outq = self.outq.byte_slice(self.out_at, self.outq.byte_len())
+            # cut anywhere, even inside a character
+            self.outq = raw_slice(self.outq, self.out_at, self.outq.byte_len())
             self.out_at = 0
         return true
 

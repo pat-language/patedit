@@ -16,10 +16,12 @@ patty = { github = "pat-language/patty", tag = "v0.1.0" }
 [native]
 lib = "patedit_native"
 # tree-sitter and the grammars (tools/vendor.sh fetches them) with the
-# highlighting glue; io.c: pipes, sockets, poll (stream.pat)
+# highlighting glue; io.c: pipes, sockets, poll, files at an offset
+# (stream.pat); mac.c: the clipboard image and the quarantine mark
 c = [
     "native/hl.c",
     "native/io.c",
+    "native/mac.c",
     "native/vendor/queries.c",
     "native/vendor/tree-sitter/src/lib.c",
     "native/vendor/tree-sitter-rust/src/parser.c",

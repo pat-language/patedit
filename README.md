@@ -22,7 +22,7 @@ terminal tab below; full editing is there all the same.
   `std.pty`), drawn through patty, getting every key but a small
   reserved set, in the encoding the inner program asked for;
 - modeless, VS Code-like editing: Ctrl+S, Ctrl+Z/Ctrl+Y, Ctrl+F (find)
-  and Alt+R (replace), Shift+arrows, Ctrl+C/X/V (OSC 52 and an internal clipboard), mouse
+  and Alt+R (replace), Shift+arrows, Ctrl+C/X/V (the system clipboard and an internal one), mouse
   click, drag, double and triple click, wheel; a command palette;
 - syntax colors: tree-sitter for Rust, Python, Markdown, TOML and YAML,
   a lexer for pat (no tree-sitter grammar exists for pat yet), CSV and
@@ -176,7 +176,6 @@ directory (default: the current one) is the project.
 | `--shell CMD` | the shell tab's command (default `$SHELL`) |
 | `--fresh` | ignore the saved state (the chosen theme stays) |
 | `--no-agent` | on a fresh start, a shell tab only |
-| `--open-server` | no editor: on your own machine, open the files patedit sends from an ssh server (see [Remote files](#remote-files)) |
 | `--server-binary PATH` | the server binary `patedit host:dir` copies to a host (development; or `$PATEDIT_SERVER_BINARY`); by default the one carried beside the client (see [Remote projects](#remote-projects)) |
 
 Requirements: pat at the commit `pat.toml` pins (it compiles the
@@ -227,28 +226,27 @@ after `dist/`.
 patedit uses what the terminal offers and falls back when a feature is
 missing: 24-bit color (when `$COLORTERM` is `truecolor` or `24bit`,
 else the nearest of 256 colors), the kitty keyboard protocol (else
-xterm's modifyOtherKeys, else the legacy keys), the mouse, and the
-clipboard through OSC 52.
+xterm's modifyOtherKeys, else the legacy keys) and the mouse. The
+clipboard is the machine's own (`pbcopy` and `pbpaste` on macOS,
+`wl-copy` or `xclip` on Linux), also in a remote project; OSC 52 to the
+terminal is the fallback when no such tool is there.
 
 | | Ghostty | iTerm2 | Terminal.app |
 |---|---|---|---|
 | colors | 24-bit | 24-bit | 256 (themes approximated) |
 | Shift+Enter, Ctrl+Enter told apart | yes | yes (3.5 and later) | no: Option+Enter makes a new line in an agent tab |
-| Ctrl+C in patedit reaches the macOS clipboard | yes | once allowed (below) | no: select with Fn held (outside patedit's mouse), then Cmd+C |
 | mouse | yes | yes | yes |
 
 Settings on macOS, so that Option works as Alt (Alt+X, Alt+1/2/3, Alt+B/F):
 
 - **Ghostty**: `macos-option-as-alt = left` (or `true`) in its config.
-- **iTerm2**: *Settings → Profiles → Keys → Left Option key: Esc+*; and
-  for the clipboard, *Settings → General → Selection → Applications in
-  terminal may access clipboard*.
+- **iTerm2**: *Settings → Profiles → Keys → Left Option key: Esc+*.
 - **Terminal.app**: *Settings → Profiles → Keyboard → Use Option as
   Meta key*.
 
-Through ssh, mosh or tmux, the keys and the clipboard depend on that
-chain too: see [Keys](#keys) (the *legacy* column) and
-[Remote files](#remote-files).
+Through ssh, mosh or tmux, the keys depend on that chain too: see
+[Keys](#keys) (the *legacy* column). [Remote projects](#remote-projects)
+need none of it.
 
 ## Layout
 
@@ -440,8 +438,8 @@ editor), Alt+P/M/T/V/Enter (Claude Code), Ctrl+anything (shells).
 | Ctrl+Home / Ctrl+End | start / end of the file | yes |
 | Shift + any move | select | yes |
 | Ctrl+A | select all | yes |
-| Ctrl+C / Ctrl+X / Ctrl+V | copy / cut / paste (no selection: the whole line); copy also goes to the system clipboard (OSC 52). A mouse selection is copied when the button is released, as in the terminal tabs (Cmd+C stays with the outer terminal) | yes |
-| Cmd+V | pastes the system clipboard, in a file or a terminal tab. Ghostty pastes it itself when it can; when it hands Cmd+V over as a key, patedit reads the clipboard (`pbpaste`). Other Cmd keys type nothing | local Ghostty only |
+| Ctrl+C / Ctrl+X / Ctrl+V | copy / cut / paste (no selection: the whole line), with the system clipboard of the machine patedit draws on. A mouse selection is copied when the button is released, as in the terminal tabs | yes |
+| Cmd+C / Cmd+V | copy / paste with the system clipboard, in a file or a terminal tab; Cmd+V with an image on the clipboard, in a terminal tab, pastes the image's path (see [Remote files](#remote-files)). Ghostty pastes text itself when it can; when it hands Cmd+V over as a key, patedit reads the clipboard. Other Cmd keys type nothing | Ghostty only |
 | Ctrl+Z / Ctrl+Y | undo / redo (typing groups; a reload from disk is one step) | yes |
 | Ctrl+Shift+Z | redo | no (use Ctrl+Y) |
 | Ctrl+S | save | yes |
@@ -506,9 +504,10 @@ folders too, whoever made them.
 A binary file (a PDF, a PowerPoint, Word or Excel file, an image) opens
 with the system's default application on Enter or a double click:
 `open` on macOS, `xdg-open` elsewhere, or the program named by
-`$PATEDIT_OPENER`. A single click shows its read-only preview tab.
-When patedit runs on a server over ssh, the file opens on your own
-machine instead, once [Remote files](#remote-files) is set up.
+`$PATEDIT_OPENER`. Only documents and media open; other files are shown
+in the Finder (see [Remote files](#remote-files) for the list). A single
+click shows its read-only preview tab. In a remote project the file is
+copied to your machine first and opens there.
 
 ### Search tab
 
@@ -757,10 +756,13 @@ turned bracketed paste on. Focus changes are reported when it asked
 Mouse: when the program turned mouse reporting on (`vim`, `htop`), it
 gets clicks, drags and the wheel in its own coordinates (SGR or X10, in
 the tracking mode it chose); hold Shift to select instead. Otherwise a
-drag selects (copied to both clipboards on release), the wheel scrolls
-the history (up to 20 000 lines; in a full-screen program without the
-mouse it sends arrow keys), and typing returns to the live screen. What
-the program puts on the clipboard (OSC 52) goes to the outer terminal's.
+drag selects (copied to the system clipboard on release; Cmd+C copies
+it too), the wheel scrolls the history (up to 20 000 lines; in a
+full-screen program without the mouse it sends arrow keys), and typing
+returns to the live screen. What the program puts on the clipboard (OSC
+52) is asked about in the status bar first: its first line and its
+size, Enter puts it on the clipboard, Esc refuses it. A program's copy
+over 64 KiB is refused.
 When the program ends, the tab says so and Enter restarts it.
 
 Synchronized output (DEC mode 2026) is honoured: a redraw a program
@@ -857,130 +859,37 @@ editor draws): use keys, or a `ControlMaster`.
 
 ## Remote files
 
-When patedit runs on a server you reached by ssh, a binary file opened
-(Enter or a double click) and a web link clicked in the Markdown
-preview open on **your own machine**, with its default application: a
-PowerPoint in PowerPoint, a PDF in Preview, a link in your browser. The
-file is copied there (to `$TMPDIR/patedit-open/`, copies older than a
-day removed); edits to the copy stay on your machine.
+In a remote project, the clipboard, an image pasted and a file opened
+all belong to the machine you work on; nothing is set up for them.
 
-It goes through the ssh connection itself: `patedit --open-server`
-listens on a socket on your machine, `~/.patedit-open.sock`, and ssh
-forwards that socket to the same path on the server. patedit on the
-server sends there when `$SSH_CONNECTION` is set and the socket exists;
-otherwise it runs `xdg-open` on the server as before.
+- **Copy and paste.** A selection in a file or a terminal goes to your
+  machine's clipboard (`pbcopy`; `wl-copy` or `xclip` on Linux), and
+  Cmd+V pastes it, bracketed when the program asked for it. A program's
+  own copy (OSC 52) is asked about first, as in a local terminal.
+- **An image.** Cmd+V in a terminal tab with an image on the clipboard
+  (a screenshot) copies it to the server as
+  `~/.cache/patedit/paste/<sha256>.png` and pastes that path into the
+  program: Claude Code reads an image given as a path. Images there
+  older than 7 days are removed. The image is read on macOS.
+- **Opening a file.** A binary file opened (Enter or a double click) or
+  a link to one in the Markdown preview is copied over the connection
+  (512 MiB at most) to `~/Library/Caches/patedit/open/` on macOS
+  (`$XDG_CACHE_HOME/patedit/open` on Linux; copies older than a day
+  removed), then handed to `open`. Edits to the copy stay on your
+  machine. Only documents and media open: `pdf png jpg jpeg gif webp
+  heic tiff bmp svg mp4 mov m4a mp3 wav csv txt docx xlsx pptx html`,
+  whatever the case. Other files are shown in the Finder (refused off
+  macOS); the copies are marked as downloaded, so macOS asks before
+  running anything. Web links: `http`, `https` and `mailto`. The same
+  rule holds for a local project's files.
 
-Setup, once per machine:
-
-1. **On your machine (macOS)**, keep the server running with a launchd
-   agent, `~/Library/LaunchAgents/org.example.patedit-open.plist`:
-
-   ```xml
-   <?xml version="1.0" encoding="UTF-8"?>
-   <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-   <plist version="1.0">
-   <dict>
-       <key>Label</key><string>org.example.patedit-open</string>
-       <key>ProgramArguments</key>
-       <array><string>/usr/local/bin/patedit</string><string>--open-server</string></array>
-       <key>RunAtLoad</key><true/>
-       <key>KeepAlive</key><true/>
-       <key>StandardOutPath</key><string>/tmp/patedit-open.log</string>
-       <key>StandardErrorPath</key><string>/tmp/patedit-open.log</string>
-   </dict>
-   </plist>
-   ```
-
-   then `launchctl load ~/Library/LaunchAgents/org.example.patedit-open.plist`.
-   On Linux, a systemd user service running `patedit --open-server`
-   does the same. `/tmp/patedit-open.log` lists each file opened or
-   refused.
-
-2. **In your machine's `~/.ssh/config`**, forward the socket for each
-   server (both paths absolute: ssh does not expand `~` there):
-
-   ```
-   Host myserver
-       RemoteForward /home/you/.patedit-open.sock /Users/you/.patedit-open.sock
-   ```
-
-3. **On each server**, let a new connection replace the socket a closed
-   one left (else the forward fails with "remote port forwarding
-   failed" until the file is removed by hand): as root,
-
-   ```
-   echo 'StreamLocalBindUnlink yes' > /etc/ssh/sshd_config.d/patedit-open.conf
-   sshd -t && systemctl reload ssh
-   ```
-
-   (`sshd_config` must `Include /etc/ssh/sshd_config.d/*.conf`, as
-   Debian and Ubuntu's does; else add the line to `sshd_config`.)
-
-Check: after a new `ssh myserver`, `ls -l ~/.patedit-open.sock` on the
-server shows the socket; opening a PDF in patedit there says "opened
-… on your machine". `$PATEDIT_OPEN_SOCKET` names another socket path
-(on both sides).
-
-**Through mosh (or mosh with tmux).** mosh uses ssh only to start
-its server, then the ssh connection closes, and the socket forward with
-it. Keep a background ssh connection that carries nothing but the
-forward, under a host alias of its own (so a plain `ssh myserver` never
-takes the socket over), restarted by launchd when it drops (sleep, a
-new network):
-
-- in `~/.ssh/config`, in place of step 2's `RemoteForward` under `Host
-  myserver`:
-
-  ```
-  Host myserver-open
-      Hostname myserver.example.org
-      User you
-      RemoteForward /home/you/.patedit-open.sock /Users/you/.patedit-open.sock
-      ExitOnForwardFailure yes
-      ServerAliveInterval 30
-      ServerAliveCountMax 3
-  ```
-
-- a second launchd agent,
-  `~/Library/LaunchAgents/org.example.patedit-forward-myserver.plist` (the
-  key must log in without a passphrase prompt: `BatchMode`), then
-  `launchctl load` it:
-
-  ```xml
-  <?xml version="1.0" encoding="UTF-8"?>
-  <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-  <plist version="1.0">
-  <dict>
-      <key>Label</key><string>org.example.patedit-forward-myserver</string>
-      <key>ProgramArguments</key>
-      <array><string>/usr/bin/ssh</string><string>-N</string><string>-o</string><string>BatchMode=yes</string><string>myserver-open</string></array>
-      <key>RunAtLoad</key><true/>
-      <key>KeepAlive</key><true/>
-      <key>ThrottleInterval</key><integer>30</integer>
-      <key>StandardOutPath</key><string>/tmp/patedit-forward-myserver.log</string>
-      <key>StandardErrorPath</key><string>/tmp/patedit-forward-myserver.log</string>
-  </dict>
-  </plist>
-  ```
-
-patedit on the server sends to your machine when `$SSH_CONNECTION` is
-set in its environment: under tmux, `tmux show-environment -g
-SSH_CONNECTION` on the server shows whether the tmux server has it (it
-does when it was started from an ssh or mosh session). To check the
-whole path without opening anything, send a request the server refuses
-— from the server:
-
-```
-python3 -c 'import socket, os; s = socket.socket(socket.AF_UNIX); s.connect(os.path.expanduser("~/.patedit-open.sock")); s.sendall(b"patedit-open 1\nurl\nftp://x\n"); print(s.recv(200).decode())'
-```
-
-prints `error: only http, https and mailto addresses open`, answered by
-your machine (its `/tmp/patedit-open.log` lists it).
-
-Only your user can use the socket (mode 0600 on both sides), and the
-server opens nothing but files and `http`, `https` and `mailto`
-addresses, up to 2 GiB. With two ssh sessions to the same server, the
-latest one's forward is used.
+**Upgrading from an earlier patedit.** `--open-server` is gone, with the
+setup it needed. Unload and delete its launchd agents
+(`launchctl unload` then remove
+`~/Library/LaunchAgents/org.example.patedit-open.plist` and any
+`org.example.patedit-forward-*.plist`), and remove the `RemoteForward`
+lines for `.patedit-open.sock` (and any `Host *-open` alias carrying
+them) from `~/.ssh/config`.
 
 ## State file
 
@@ -1050,7 +959,7 @@ marks, the changed list and the last look; the conflict view (both
 ways) and the silent reload; terminals running `sh`: an `echo` round
 trip, resizing (`stty size`), key routing, the kitty protocol's
 negotiation and encoding, (reserved keys stay, Ctrl+P,
-letters and arrows reach `od -c`), SGR mouse reports, OSC 52 from the program, the wheel through the history; the key and mouse
+letters and arrows reach `od -c`), SGR mouse reports, OSC 52 from the program (asked about, refused, accepted, over 64 KiB), the wheel through the history; the key and mouse
 encodings; state save and restore with a terminal history; the palette,
 find and go-to-line; highlighting; a 10 MB file opening, scrolling and
 taking an edit; two fuzz runs of random keys, clicks, drags and wheel
@@ -1060,7 +969,9 @@ remote projects without a network: the stream transport through pipes
 (lossy, cut and mended, terminal input held then refused), `--serve` and
 `--attach` on a socket in a temporary directory (a client leaving, a new
 one joining the terminals and the unsaved edit, a takeover, quit ending
-the server), the project list. `test_remote.pat` runs `pat build` for
+the server), the project list; what may open (each extension, case,
+bidi controls, a leading `-`, a name with `/`), files fetched and images
+pasted through the link in process and through pipes, lossy too. `test_remote.pat` runs `pat build` for
 the binary it attaches through.
 
 Verified by hand in a real pty under tmux 3.8 (the screens above): the
@@ -1107,14 +1018,15 @@ On an M-series Mac it walks /opt/homebrew (3 350 files, a 233-line
 | `src/agentform.pat` | the *New agent* form |
 | `src/json.pat` | JSON for the state file |
 | `src/files.pat` | a path's state, the binary test, atomic saves (keeping the mode), over `std.fs` |
-| `src/opener.pat` | the remote-open channel: `--open-server` and what patedit sends it, over a Unix socket |
+| `src/clipboard.pat`, `src/localopen.pat` | the client machine's clipboard (text through its tools, an image through `native/mac.c`); what may open on it, the copies fetched from a server, the images pasted to it |
 | `src/watcher.pat`, `src/ignore.pat` | the project scan every second on a pool task (files, empty folders, changes, first-seen texts); git's ignore rules |
 | `src/proto.pat`, `src/sync.pat` | the protocol's frames and fields; each end's numbered stream and states (sync.pat) |
 | `src/server.pat`, `src/client.pat` | the server's side (files, terminals, git, search, the state file) and the client's end of the connection |
 | `src/transport.pat`, `src/stream.pat` | what carries the frames: the server in the process (local use), or a stream over ssh with its reconnection (stream.pat: descriptors, the hello, the heartbeat) |
 | `src/serve.pat` | `--serve`, `--attach` and `--list`: a project's server in a process of its own, on a Unix socket |
 | `src/remote.pat` | `host:dir` on the client: deployment, the connection's command, the project list |
-| `native/io.c` | the descriptors, sockets and processes stream.pat uses |
+| `native/io.c` | the descriptors, sockets, processes and files at an offset stream.pat uses |
+| `native/mac.c` | the macOS clipboard's image (AppKit's NSPasteboard, through the Objective-C runtime) and the quarantine mark |
 | `src/native.pat` | the terminals: a `patty.vt` emulator and a `std.pty` pty per tab, a pool task reading each program's output for the loop; the wake descriptor |
 | `native/hl.c`, `native/vendor/` | the highlighting in C over tree-sitter (its sources fetched by `tools/vendor.sh`) |
 

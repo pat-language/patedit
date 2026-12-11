@@ -1,7 +1,8 @@
 /* patedit's descriptors for the remote connection (src/stream.pat):
  * reading and writing without blocking, waiting on several descriptors,
- * pipes, Unix sockets, this program's path, and leaving the session the
- * server was started from. Each function answers with a number: a count,
+ * pipes, Unix sockets, files read and written at an offset (the
+ * transfers), this program's path, and leaving the session the server
+ * was started from. Each function answers with a number: a count,
  * a descriptor, or a negative errno, so the pat side needs no errno of
  * its own. */
 
@@ -15,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -177,3 +179,45 @@ int64_t pe_kill(int64_t pid, int64_t sig) {
 }
 
 int64_t pe_getpid(void) { return (int64_t)getpid(); }
+
+/* open a file for the transfers (a fetch, a pasted image): how 0 reads,
+ * 1 creates a new file for writing (0600; an existing file or a link
+ * there is an error), 2 writes an existing one (not following a link);
+ * the descriptor (closed on exec) or -errno */
+int64_t pe_open_file(const char *path, int64_t how) {
+    int flags = O_RDONLY;
+    if (how == 1) flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW;
+    if (how == 2) flags = O_WRONLY | O_NOFOLLOW;
+    int fd = open(path, flags | O_CLOEXEC, 0600);
+    return fd < 0 ? -errno : fd;
+}
+
+/* read at an offset: the count, 0 at the end, -errno on an error */
+int64_t pe_pread(int64_t fd, uint8_t *buf, int64_t n, int64_t off) {
+    ssize_t r = pread((int)fd, buf, (size_t)n, (off_t)off);
+    return r < 0 ? -errno : r;
+}
+
+/* write all of a text's bytes from an offset in it, at an offset in the
+ * file: 0, or -errno */
+int64_t pe_pwrite(int64_t fd, const char *s, int64_t from, int64_t n, int64_t off) {
+    while (n > 0) {
+        ssize_t r = pwrite((int)fd, s + from, (size_t)n, (off_t)off);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            return -errno;
+        }
+        from += r;
+        off += r;
+        n -= r;
+    }
+    return 0;
+}
+
+/* whether a path is a regular file (a link followed): its size, -1 when
+ * it is not one */
+int64_t pe_regular_size(const char *path) {
+    struct stat st;
+    if (stat(path, &st) < 0 || !S_ISREG(st.st_mode)) return -1;
+    return (int64_t)st.st_size;
+}

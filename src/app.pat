@@ -34,7 +34,6 @@ from patty.input import Event, SHIFT, ALT, CTRL, SUPER
 from patty.width import truncate, text_width, graphemes, grapheme_width
 from std.fs import exists
 from std.time import perf_counter
-from std.process import env_var, run_process
 from doc import Doc, Pos, new_doc
 from termtab import TermTab
 from editview import draw_doc, hit, ensure_parsed, ensure_marks, gutter_width, scroll_rows
@@ -63,7 +62,8 @@ from mdrender import MdRow, Seg, render, render_table
 from agentform import AgentForm
 from diff import diff_lines, unified, Hunk
 from treesit import hl_drop
-from opener import open_send
+from clipboard import clip_put, clip_text, clip_image
+from localopen import open_path, open_address, Fetch, new_fetch, Upload, new_upload
 from matcher import Matcher, matcher
 from std.json import Json
 from json import (
@@ -83,6 +83,9 @@ from json import (
     jfloat_or,
     jbool_or,
 )
+# a terminal program's copy (OSC 52) larger than this is refused unasked
+CLIP_ASK_MAX = 65536
+
 # the panes' least sizes shown, in cells (a pane's fraction kept as set);
 # on a screen too small for both, the main pane's minimum wins
 SIDE_MIN = 12
@@ -168,18 +171,6 @@ class MdCache:
     width: int
     theme: str
     rows: list[MdRow]
-
-def open_socket() -> str:
-    """The socket of `patedit --open-server`: `$PATEDIT_OPEN_SOCKET`, else
-    `~/.patedit-open.sock` (the same path on the user's machine and,
-    through ssh's RemoteForward, on the server).
-
-    returns: its path.
-    """
-    var s = env_var("PATEDIT_OPEN_SOCKET").unwrap_or("")
-    if s != "":
-        return s
-    return env_var("HOME").unwrap_or("") + "/.patedit-open.sock"
 
 class App:
     """The editor.
@@ -291,7 +282,16 @@ class App:
     bases: each open file's count of changes on disk taken (by document
     number).
     base_due: the open files whose base on disk changed, to take.
-    clips: what the terminals' programs put on the clipboard, to copy.
+    clips: what the terminals' programs put on the clipboard (OSC 52),
+    each copied once the user accepts it: the terminal's number and the
+    text.
+    clip_ask: the program's copy the status bar asks about (Enter accepts,
+    Esc refuses): its terminal's number and its text (-1: none).
+    clip_system: whether copies go to the system clipboard through its
+    tools (main sets it; the tests keep the internal clipboard and OSC 52).
+    fetches: the files of a remote project being copied here to open.
+    uploads: the images pasted into terminals, being copied to the server.
+    open_dir: where fetched files go ("": localopen's `open_base()`).
     head_moved: whether HEAD moved (every file is then seen).
     diffs_due: whether the diff tabs are to compute again (git's status
     changed).
@@ -382,7 +382,12 @@ class App:
     agent_rows: list[AgentRow] = []
     bases: dict[int, str] = {}
     base_due: list[int] = []
-    clips: list[str] = []
+    clips: list[(int, str)] = []
+    clip_ask: (int, str) = (-1, "")
+    clip_system: bool = false
+    fetches: list[Fetch] = []
+    uploads: list[Upload] = []
+    open_dir: str = ""
     head_moved: bool = false
     diffs_due: bool = false
     git_job: GitJobView = GitJobView()
@@ -462,8 +467,8 @@ class App:
                         self.__files_changed(n[1])
                     case "clip":
                         var r = Reader(n[1])
-                        r.i()
-                        self.clips.append(r.s())
+                        var tid = r.i()
+                        self.clips.append((tid, r.s()))
                     case "job":
                         self.__job_done(n[1])
                     case _:
@@ -1356,17 +1361,82 @@ class App:
         """End every terminal's program."""
         self.__call("close_terms", Writer())
 
+    def copy_out(var self, t: var Terminal, s: str):
+        """Copy a text: to the internal clipboard and to this machine's
+        clipboard through its tool (pbcopy, wl-copy, xclip), or, with no
+        tool (and in the tests), through the outer terminal (OSC 52).
+
+        t: the terminal patedit draws on.
+        s: the text.
+        """
+        self.clipboard = s
+        if not (self.clip_system and clip_put(s)):
+            t.copy(s)
+
+    def paste_in(self) -> str:
+        """What a paste takes: this machine's clipboard (the internal one in
+        the tests, or with no tool to read it).
+
+        returns: the text.
+        """
+        if self.clip_system:
+            match clip_text():
+                case Some(c):
+                    return c
+                case None:
+                    pass
+        return self.clipboard
+
+    def clip_answer(var self, t: var Terminal, yes: bool):
+        """Answer the question about a program's copy.
+
+        t: the terminal patedit draws on.
+        yes: whether the copy goes to the clipboard.
+        """
+        var c = self.clip_ask.clone()
+        self.clip_ask = (-1, "")
+        self.redraw = true
+        if yes:
+            self.copy_out(t, c[1])
+            self.say(f"copied the program's {c[1].byte_len()} bytes")
+        else:
+            self.say("the program's copy was refused")
+
+    def __clip_question(self) -> str:
+        """The status bar's question about a program's copy.
+
+        returns: it.
+        """
+        var c = self.clip_ask
+        var name = f"terminal {c[0]}"
+        for tt in self.terms:
+            if tt.id == c[0]:
+                name = tt.title()
+        var lines = c[1].split("\n")
+        var first = lines[0].replace("\r", "").replace("\t", " ")
+        var more = " …" if len(lines) > 1 else ""
+        return (
+            f" {name} copies \"{first}\"{more} ({c[1].byte_len()} bytes, {len(lines)} line"
+            + ("" if len(lines) == 1 else "s")
+            + "): Enter puts it on the clipboard, Esc refuses "
+        )
+
     def poll_terms(var self, t: var Terminal):
-        """Copy what the terminals' programs put on the clipboard (the
-        programs that ended were said as their state came).
+        """Ask about what the terminals' programs put on the clipboard: the
+        latest copy waits in the status bar for Enter or Esc, a copy over
+        64 KiB is refused (the programs that ended were said as their state
+        came).
 
         t: the terminal patedit draws on.
         """
         var cs = self.clips.clone()
         self.clips = []
         for c in cs:
-            self.clipboard = c
-            t.copy(c)
+            if c[1].byte_len() > CLIP_ASK_MAX:
+                self.say(f"a program's copy refused: {c[1].byte_len()} bytes, over 64 KiB")
+            else:
+                self.clip_ask = c.clone()
+                self.redraw = true
         # a synchronized update held by a terminal is applied within 150 ms
         # even when its end never comes: look again soon
         t.wait_ms = 50 if self.conn.get("terms", "y") == "1" else 5000
@@ -1676,20 +1746,18 @@ class App:
                 self.__jump_change(-1)
             case "copy":
                 var s = self.__copy_text(i)
-                self.clipboard = s
-                t.copy(s)
+                self.copy_out(t, s)
             case "cut":
                 if not ro:
                     var s = self.__copy_text(i)
-                    self.clipboard = s
-                    t.copy(s)
+                    self.copy_out(t, s)
                     if not self.docs[i].has_sel():
                         var l = self.docs[i].cur.line
                         self.docs[i].select_line(l)
                     self.docs[i].delete_sel()
             case "paste":
-                if not ro and self.clipboard != "":
-                    var c = self.clipboard
+                var c = self.paste_in()
+                if not ro and c != "":
                     self.docs[i].insert(c, "paste")
             case _:
                 var cp = comment_prefix(lang_of(self.docs[i].name))
@@ -2562,6 +2630,13 @@ class App:
             self.side_tab = self.__list_tab()
         self.search_tick()
         self.poll_terms(t)
+        self.transfers_tick(t)
+        # a program's copy waits for Enter or Esc, before any other key
+        if self.clip_ask[0] >= 0:
+            if t.key("enter"):
+                self.clip_answer(t, true)
+            elif t.key("esc"):
+                self.clip_answer(t, false)
         # the reserved keys first, whatever has the focus
         for b in self.table:
             if b.context == "global":
@@ -3317,10 +3392,16 @@ class App:
                 continue
             if e.mods & SUPER != 0:
                 # a Cmd key that Ghostty handed over (the kitty protocol):
-                # the Mac's command, not text; Cmd+V pastes the system
-                # clipboard
+                # the Mac's command, not text; Cmd+C copies, Cmd+V pastes
+                # this machine's clipboard
+                if e.key == "c" and self.active >= 0:
+                    if self.docs[self.active].name.starts_with("preview:"):
+                        self.__preview_copy(t)
+                    else:
+                        self.copy_out(t, self.__copy_text(self.active))
+                        self.say("copied")
                 if e.key == "v" and self.active >= 0 and not self.docs[self.active].readonly:
-                    var clip = system_clipboard()
+                    var clip = self.paste_in()
                     if clip != "":
                         self.docs[self.active].insert(clip, "paste")
                         self.last_edit = now
@@ -3423,11 +3504,10 @@ class App:
                 var was = self.dragging == "editor"
                 self.dragging = ""
                 # a mouse selection is copied when the button is released,
-                # as in the terminal tabs (Cmd+C stays with the outer terminal)
+                # as in the terminal tabs
                 if was and self.docs[i].has_sel():
                     var s = self.docs[i].selected_text()
-                    self.clipboard = s
-                    t.copy(s)
+                    self.copy_out(t, s)
                     self.say("copied the selection")
 
     def __draw_editor(var self, t: var Terminal, r: Rect):
@@ -3557,8 +3637,7 @@ class App:
             var span = __sel_cols(sel, k, text_width(plain))
             out.append(__col_slice(plain, span[0], span[1]).trim_end())
         var s = "\n".join(out)
-        self.clipboard = s
-        t.copy(s)
+        self.copy_out(t, s)
         self.say(f"copied {len(out)} line" + ("" if len(out) == 1 else "s"))
 
     def __preview_scroll(var self, cmd: str):
@@ -3684,36 +3763,88 @@ class App:
                 t.put(r.w - text_width(tag), 0, tag, Style(th.muted, th.panel, 0))
 
     def open_external(var self, target: str, label: str):
-        """Hand a file or an address to the system's default application.
-        Over ssh, when the `--open-server` socket of the user's machine is
-        forwarded here (`open_socket()`), the file goes there and opens on
-        their machine; else `$PATEDIT_OPENER` when set, else `open` (macOS)
-        or `xdg-open` runs here.
+        """Hand a file or an address to this machine's applications, as
+        localopen.pat allows (documents and media open; other files are
+        shown in the Finder, or refused off macOS; addresses: http, https
+        and mailto). A remote project's file is first copied here over
+        the connection (`fetches`, stepped each frame).
 
         target: the absolute path or the address.
         label: how the status bar names it.
         """
-        # over ssh, the socket its RemoteForward brings: the user's own machine
-        var sock = open_socket()
-        if env_var("SSH_CONNECTION").unwrap_or("") != "" and exists(sock):
-            var kind = "file" if target.starts_with("/") else "url"
-            var err = open_send(sock, kind, target, label)
-            if err == "":
-                self.say("opened " + label + " on your machine")
-            else:
-                self.say("cannot open " + label + " on your machine: " + err)
+        if not target.starts_with("/"):
+            self.say(open_address(target))
             return
-        var opener = env_var("PATEDIT_OPENER").unwrap_or("")
-        if opener == "":
-            opener = "open" if exists("/usr/bin/open") else "xdg-open"
-        match run_process([opener, target]):
-            case Ok(o):
-                if o.status == 0:
-                    self.say("opened " + label + " with the system's application")
-                else:
-                    self.say("cannot open " + label + ": " + opener + " failed: " + o.err.trim())
-            case Err(e):
-                self.say("cannot open " + label + ": " + e.message())
+        if self.conn.link.stream():
+            var f = new_fetch(target, self.open_dir, label)
+            if f.error != "":
+                self.say("cannot open " + label + ": " + f.error)
+                return
+            self.fetches.append(move f)
+            self.say("copying " + label + " here…")
+            self.transfers_tick_quiet()
+            return
+        self.say(open_path(target, label))
+
+    def paste_image(var self, png: str):
+        """Paste an image into the shown terminal: it goes to the server as
+        `~/.cache/patedit/paste/<sha256>.png`, and that path is pasted into
+        the program (Claude Code takes an image given as a path).
+
+        png: the image's bytes (PNG).
+        """
+        if len(self.terms) == 0:
+            return
+        var k = max(0, min(self.term_active, len(self.terms) - 1))
+        self.uploads.append(new_upload(png, self.terms[k].id))
+        self.say(f"pasting an image ({png.byte_len()} bytes)…")
+        self.transfers_tick_quiet()
+
+    def transfers_tick_quiet(var self):
+        """Step the transfers without a terminal (their ends are taken in
+        the next frame)."""
+        for k in range(len(self.fetches)):
+            self.fetches[k].step(self.conn)
+        for k in range(len(self.uploads)):
+            self.uploads[k].step(self.conn)
+
+    def transfers_tick(var self, t: var Terminal):
+        """Step the transfers: a file copied here opens once whole, an image
+        pasted types its path once on the server; frames come quickly
+        while one runs.
+
+        t: the terminal patedit draws on.
+        """
+        if len(self.fetches) == 0 and len(self.uploads) == 0:
+            return
+        var k = 0
+        while k < len(self.fetches):
+            if not self.fetches[k].step(self.conn):
+                k += 1
+                continue
+            self.conn.drop_replies(self.fetches[k].forget)
+            if self.fetches[k].done:
+                self.say(open_path(self.fetches[k].dest, self.fetches[k].label))
+            else:
+                self.say("cannot open " + self.fetches[k].label + ": " + self.fetches[k].error)
+            self.fetches.pop(k)
+        k = 0
+        while k < len(self.uploads):
+            if not self.uploads[k].step(self.conn):
+                k += 1
+                continue
+            self.conn.drop_replies(self.uploads[k].forget)
+            if self.uploads[k].done:
+                var path = self.uploads[k].path
+                for j in range(len(self.terms)):
+                    if self.terms[j].id == self.uploads[k].tid:
+                        self.terms[j].paste(path)
+                self.say("pasted the image as " + path)
+            else:
+                self.say("cannot paste the image: " + self.uploads[k].error)
+            self.uploads.pop(k)
+        if len(self.fetches) > 0 or len(self.uploads) > 0:
+            t.wait_ms = min(t.wait_ms, 10)
 
     def open_link(var self, url: str):
         """Open a link of the preview: a web or mail address in the
@@ -3872,8 +4003,7 @@ class App:
                         w.i(self.terms[k].id)
                         var sel = self.__call("term_selection", w).s()
                         if sel != "":
-                            self.clipboard = sel
-                            t.copy(sel)
+                            self.copy_out(t, sel)
                             self.say("copied the selection")
                 # the screen shown is the server's for this size: a new
                 # size, or a terminal not shown before, is fetched now
@@ -3904,12 +4034,24 @@ class App:
                 continue
             if e.mods & SUPER != 0:
                 # a Cmd key is the Mac's command, never the program's input
-                # (dropping Cmd would send Cmd+V as "v"): Cmd+V pastes the
-                # system clipboard into the program
+                # (dropping Cmd would send Cmd+V as "v"): Cmd+C copies the
+                # selection; Cmd+V pastes this machine's clipboard into the
+                # program, an image as the path of its copy on the server
+                if e.key == "c":
+                    var w = Writer()
+                    w.i(self.terms[k].id)
+                    var sel = self.__call("term_selection", w).s()
+                    if sel != "":
+                        self.copy_out(t, sel)
+                        self.say("copied the selection")
                 if e.key == "v":
-                    var clip = system_clipboard()
-                    if clip != "":
-                        self.terms[k].paste(clip)
+                    var png = clip_image() if self.clip_system else ""
+                    if png != "":
+                        self.paste_image(png)
+                    else:
+                        var clip = self.paste_in()
+                        if clip != "":
+                            self.terms[k].paste(clip)
                 continue
             if self.terms[k].exit_code >= 0 and self.lookup("terminal", e.spec()) == "term_restart":
                 self.start_term(k, self.term_rect.w, self.term_rect.h, "", false)
@@ -3996,6 +4138,14 @@ class App:
                     else:
                         bar = bar + "(typing in files is kept) "
                     t.put(0, 0, truncate(bar, row.w), Style(th.bg, th.yellow(), BOLD))
+            return
+        if self.clip_ask[0] >= 0:
+            # a program's copy, asked about
+            with a = t.column():
+                var row = t.region()
+                with b = t.at(row):
+                    t.fill(Style(th.bg, th.yellow(), 0))
+                    t.put(0, 0, truncate(self.__clip_question(), row.w), Style(th.bg, th.yellow(), BOLD))
             return
         with a = t.column():
             var row = t.region()
@@ -4528,20 +4678,6 @@ def new_app_on(root: str, opts: own Options, link: own Link) -> App:
     a.sync()
     a.saved_at = perf_counter()
     return a
-
-def system_clipboard() -> str:
-    """The system clipboard's text through macOS's `pbpaste` ("" where
-    there is none: a Cmd key reaches patedit only from Ghostty on the Mac).
-
-    returns: the text.
-    """
-    if not exists("/usr/bin/pbpaste"):
-        return ""
-    match run_process(["/usr/bin/pbpaste"]):
-        case Ok(o):
-            return o.out.replace("\r\n", "\n") if o.status == 0 else ""
-        case Err(_):
-            return ""
 
 def __row_text(row: MdRow) -> str:
     """A preview row's text, without its styles.

@@ -21,8 +21,10 @@ The client and the server live in one process for local use
 (transport.pat); nothing here draws or reads keys.
 """
 
-from std.fs import read_file, write_file, exists
-from std.process import env_var
+from std.fs import read_file, write_file, exists, read_bytes, rename, remove, chmod, list_dir, mtime
+from std.process import env_var, run_process
+from std.time import time_ns
+from std.crypto import sha256_hex
 from std.json import Json
 from proto import (
     Writer,
@@ -36,9 +38,12 @@ from proto import (
     get_git_file,
     put_git_result,
     put_hit,
+    CHUNK,
+    FETCH_MAX,
+    PASTE_MAX,
 )
 from sync import Endpoint, RTO
-from stream import hello_reply, random_token
+from stream import hello_reply, random_token, file_open, file_read_at, file_write_at, fd_close, regular_size, FILE_READ, FILE_NEW, FILE_WRITE
 from termproc import TermProc, any_syncing
 from textbuf import TextBuf, text_buf
 from files import stat, mkdir_p, write_atomic, is_binary
@@ -78,6 +83,122 @@ from json import parse, jfield, jitems, jstr_or
 
 # a file larger than this opens read-only, with a note instead of its text
 OPEN_MAX = 64000000
+
+# pasted images older than this are removed (seconds: 7 days)
+PASTE_KEEP = 604800.0
+
+def paste_dir() -> str:
+    """Where the images pasted into the terminals go:
+    `$XDG_CACHE_HOME/patedit/paste`, by default `~/.cache/patedit/paste`.
+
+    returns: the directory.
+    """
+    var home = env_var("HOME").unwrap_or("/tmp")
+    var xdg = env_var("XDG_CACHE_HOME").unwrap_or("")
+    return (xdg if xdg != "" else home + "/.cache") + "/patedit/paste"
+
+def __hex64(s: str) -> bool:
+    """Whether a text is a SHA-256 in hex (64 lower-case digits).
+
+    s: the text.
+    returns: whether it is.
+    """
+    if s.byte_len() != 64:
+        return false
+    for k in range(64):
+        var c = int(s.byte(k))
+        if not ((c >= 48 and c <= 57) or (c >= 97 and c <= 102)):
+            return false
+    return true
+
+def fetch_part(path: str, off: int, most: int) -> Writer:
+    """A part of a file, for the client to copy to the user's machine.
+
+    path: the file's absolute path.
+    off: the part's offset.
+    most: its most bytes (at most `CHUNK`).
+    returns: `error size bytes` (error "" when read).
+    """
+    var w = Writer()
+    var size = regular_size(path)
+    var err = ""
+    if size < 0:
+        err = "not a file"
+    elif size > FETCH_MAX:
+        err = f"{size} bytes: over the 512 MiB limit"
+    var bytes = ""
+    if err == "" and off < size:
+        var fd = file_open(path, FILE_READ)
+        if fd < 0:
+            err = "cannot read it"
+        else:
+            var r = file_read_at(fd, off, max(0, min(most, CHUNK)))
+            fd_close(fd)
+            if r[0] < 0:
+                err = "cannot read it"
+            else:
+                bytes = r[1]
+    w.s(err)
+    w.i(size)
+    w.s(bytes)
+    return w
+
+def paste_part(sha: str, total: int, off: int, bytes: str) -> Writer:
+    """Write a part of an image pasted into a terminal; the last part
+    checks the whole image's SHA-256 and gives it its name,
+    `<sha256>.png` (an image pasted before is there already). Images
+    older than 7 days are removed then.
+
+    sha: the image's SHA-256 (hex).
+    total: its size.
+    off: the part's offset.
+    bytes: the part.
+    returns: `error path there` (there: the image is whole on disk).
+    """
+    var w = Writer()
+    var dir = paste_dir()
+    var path = dir + "/" + sha + ".png"
+    var err = ""
+    var there = false
+    if not __hex64(sha):
+        err = "not a SHA-256"
+    elif total <= 0 or total > PASTE_MAX:
+        err = f"{total} bytes: over the 64 MiB limit"
+    elif off < 0 or off + bytes.byte_len() > total:
+        err = "a part out of the image"
+    elif exists(path):
+        there = true
+    else:
+        mkdir_p(dir)
+        chmod(dir, 0o700).unwrap_or(none)
+        var part = path + ".part"
+        if off == 0 and exists(part):
+            remove(part).unwrap_or(none)
+        var fd = file_open(part, FILE_NEW if off == 0 else FILE_WRITE)
+        if fd < 0 or file_write_at(fd, bytes, off) != 0:
+            err = "cannot write " + part
+        if fd >= 0:
+            fd_close(fd)
+        if err == "" and off + bytes.byte_len() == total:
+            match read_bytes(part):
+                case Ok(b):
+                    if len(b) == total and sha256_hex(b) == sha:
+                        rename(part, path).unwrap_or(none)
+                        there = exists(path)
+                    if not there:
+                        err = "the image arrived damaged"
+                case Err(_):
+                    err = "cannot read " + part
+            if not there:
+                remove(part).unwrap_or(none)
+            var now = float(time_ns()) / 1e9
+            for n in list_dir(dir).unwrap_or([]):
+                if now - mtime(dir + "/" + n).unwrap_or(now) > PASTE_KEEP:
+                    remove(dir + "/" + n).unwrap_or(none)
+    w.s(err)
+    w.s(path if there else "")
+    w.b(there)
+    return w
 
 class SDoc:
     """An open document's working copy on the server.
@@ -1087,6 +1208,15 @@ class Server:
                 return self.__session()
             case "quit":
                 self.quit_asked = true
+            case "fetch":
+                var p = self.abs_path(a.s())
+                var off = a.i()
+                return fetch_part(p, off, a.i())
+            case "paste_put":
+                var sha = a.s()
+                var total = a.i()
+                var off = a.i()
+                return paste_part(sha, total, off, a.s())
             case _:
                 pass
         return w

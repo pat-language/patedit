@@ -37,6 +37,8 @@ class Conn:
     held: the terminal input bytes typed while the connection is down.
     refused: the terminal inputs refused since the last look (the bound
         `INPUT_HOLD` reached).
+    dropped: the requests whose answers nobody awaits any more (a
+        transfer that failed): dropped as they come.
     """
     link: Link
     ep: Endpoint = Endpoint()
@@ -46,6 +48,7 @@ class Conn:
     inputs: dict[int, int] = {}
     held: int = 0
     refused: int = 0
+    dropped: set[int] = set()
 
     def request(var self, op: str, args: Writer) -> int:
         """Send a request (its answer, if awaited, through `wait`).
@@ -85,6 +88,27 @@ class Conn:
                 return Reader(s)
             case None:
                 return Reader("")
+
+    def take_reply(var self, id: int) -> Option[str]:
+        """A request's answer when it came, without waiting.
+
+        id: the request's number.
+        returns: the answer's fields, None while it has not come.
+        """
+        return self.replies.remove(id)
+
+    def drop_replies(var self, ids: list[int]):
+        """Forget requests' answers: those come are dropped now, the others
+        as they come.
+
+        ids: the requests' numbers.
+        """
+        for id in ids:
+            match self.replies.remove(id):
+                case Some(_):
+                    pass
+                case None:
+                    self.dropped.add(id)
 
     def call(var self, op: str, args: Writer) -> Reader:
         """Send a request and wait for its answer.
@@ -154,7 +178,10 @@ class Conn:
                 var r = Reader(m[1])
                 if m[0] == K_REPLY:
                     var id = r.i()
-                    self.replies[id] = r.s()
+                    if self.dropped.contains(id):
+                        self.dropped.remove(id)
+                    else:
+                        self.replies[id] = r.s()
                 elif m[0] == K_NOTE:
                     var op = r.s()
                     self.notices.append((op, r.s()))
