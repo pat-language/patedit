@@ -178,6 +178,25 @@ def leading_ws(s: str) -> str:
         i += 1
     return s.byte_slice(0, i)
 
+@clone
+class DocOp:
+    """An edit as the server's working copy takes it: the text between
+    two places replaced, making a version.
+
+    version: the version it makes.
+    l0: the first line replaced.
+    c0: the byte where the replaced text starts in it.
+    l1: the last line replaced.
+    c1: the byte where it ends in that line.
+    text: the new text.
+    """
+    version: int
+    l0: int
+    c0: int
+    l1: int
+    c1: int
+    text: str
+
 class Doc:
     """An open file.
 
@@ -225,6 +244,9 @@ class Doc:
     end of the row before (after End).
     scroll_sub: the first screen row of the first line shown.
     shown_at: when it last became the shown tab.
+    tracked: whether its edits are recorded for the server (a file the
+    server holds a working copy of).
+    ops: the edits recorded and not sent yet.
     """
     id: int
     path: str
@@ -266,6 +288,8 @@ class Doc:
     after: bool = false
     scroll_sub: int = 0
     shown_at: float = 0.0
+    tracked: bool = false
+    ops: list[DocOp] = []
     # ---- reading ------------------------------------------------------
 
     def line(self, i: int) -> str:
@@ -374,9 +398,20 @@ class Doc:
         var joined = first.byte_slice(0, a.col) + text + last.byte_slice(b.col, last.byte_len())
         self.buf.replace_lines(a.line, b.line + 1, joined.split("\n"))
         self.version += 1
+        if self.tracked:
+            self.ops.append(DocOp(self.version, a.line, a.col, b.line, b.col, text))
         self.lex_valid = min(self.lex_valid, a.line)
         self.reveal = true
         return end_of(a, text)
+
+    def take_ops(var self) -> list[DocOp]:
+        """The edits recorded since the last call, in order.
+
+        returns: them.
+        """
+        var o = self.ops.clone()
+        self.ops = []
+        return o
 
     def replace(var self, a: Pos, b: Pos, text: str, kind: str = "edit") -> Pos:
         """Replace the text between two places: the change is recorded for

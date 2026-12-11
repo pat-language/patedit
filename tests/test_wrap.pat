@@ -9,7 +9,7 @@ from patty.width import text_width
 from patedit.app import App
 from patedit.doc import Pos
 from patedit.wrap import breaks, indent_width
-from util import scratch, editor, frames
+from util import scratch, editor, frames, state_of
 
 def test_breaks():
     """Rows end after the last blank that fits; a word longer than a row
@@ -162,7 +162,7 @@ def test_alt_z_toggles_and_is_saved() throws ValueError:
     assert len(a.docs[0].rows(0)) == 1
     assert not t.screen().contains("↪")
     a.save_state()
-    var st = read_file(a.state_dir() + "/state.json").unwrap_or("")
+    var st = read_file(state_of(a.root) + "/state.json").unwrap_or("")
     assert st.contains("nowrap")
     var b = editor(a.root)
     b.load_state()

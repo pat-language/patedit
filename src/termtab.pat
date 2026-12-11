@@ -1,36 +1,21 @@
-"""patedit.termtab: an embedded terminal in a tab of the bottom pane.
+"""patedit.termtab: an embedded terminal in a tab of the bottom pane, on
+the client's side.
 
-The emulator (alacritty_terminal) and its pty live in the native
-library; this module starts the program, draws the emulator's cells
-through patty, and turns patty's events back into the bytes the inner
+The program, its pty and the emulator run on the server (termproc.pat);
+the tab draws the screen the server sends (rows of styled runs, the
+cursor, the modes) and turns patty's events into the input the inner
 program asked for: legacy xterm keys (application cursor keys when it
 set them), SGR or X10 mouse reports in the modes it turned on,
-bracketed paste, focus reports.
+bracketed paste, focus reports. The input waits in `out` until the
+editor sends it (app.pat), numbered, to the server.
 """
 
 from patty.term import Terminal
 from patty.style import Style, DIM, ITALIC, GRAY, BOLD
 from patty.layout import Rect
 from patty.input import Event, SHIFT, ALT, CTRL
-from agents import interactive
-from native import (
-    term_spawn,
-    term_write,
-    term_write_byte,
-    term_resize,
-    term_render,
-    term_cursor,
-    term_mode,
-    term_scroll,
-    term_select,
-    term_selection,
-    term_status,
-    term_close,
-    term_history,
-    term_title,
-    term_clipboard,
-)
 from proto import (
+    Writer,
     MODE_APP_CURSOR,
     MODE_BRACKETED_PASTE,
     MODE_SGR_MOUSE,
@@ -54,10 +39,10 @@ class TermTab:
     resume: the command that resumes it when the project is reopened
     ("" to run `command` again).
     cwd: its directory.
-    id: the native terminal (0 before it starts).
+    id: its number on the connection (0 before it starts).
     cols: its width.
     rows: its height.
-    scrolled: the lines scrolled back into the history.
+    scrolled: the lines scrolled back into the history (the server's).
     selecting: whether a mouse selection is being dragged.
     sel_from: where the selection started (row * 65536 + col).
     focused_sent: the focus state last reported to the program.
@@ -65,6 +50,11 @@ class TermTab:
     shell: the shell the command runs in, interactively, so its rc file's
     aliases and functions are found ("" to run it by /bin/sh; agents get
     the user's `$SHELL`).
+    screen: the screen's rows as the server sent them (styled runs).
+    cursor: the cursor (row * 65536 + col, -1 hidden).
+    modes: the program's terminal modes (the MODE_ bits).
+    prog_title: the title the program set.
+    out: the input not sent yet: what it is and its arguments.
     """
     name: str
     kind: str
@@ -80,60 +70,18 @@ class TermTab:
     focused_sent: int = -1
     exit_code: int = -1
     shell: str = ""
-
-    def start(var self, cols: int, rows: int, prelude: str, resuming: bool = false) -> bool:
-        """Start the program.
-
-        cols: the terminal's width.
-        rows: its height.
-        prelude: what to show first (a saved history).
-        resuming: run the resume command when there is one.
-        returns: whether it started.
-        """
-        self.cols = max(2, cols)
-        self.rows = max(1, rows)
-        var cmd = self.resume if resuming and self.resume != "" else self.command
-        if self.shell != "":
-            cmd = interactive(cmd, self.shell)
-        self.id = term_spawn(cmd, self.cwd, self.cols, self.rows, prelude)
-        self.exit_code = -1
-        self.scrolled = 0
-        return self.id != 0
+    screen: list[str] = []
+    cursor: int = -1
+    modes: int = 0
+    prog_title: str = ""
+    out: list[(str, Writer)] = []
 
     def running(self) -> bool:
         """Whether the program runs.
 
         returns: true while it runs.
         """
-        return self.id != 0 and term_status(self.id) < 0
-
-    def poll(var self) -> bool:
-        """Notice the program's end.
-
-        returns: whether it ended since the last call.
-        """
-        if self.id == 0 or self.exit_code >= 0:
-            return false
-        var s = term_status(self.id)
-        if s >= 0:
-            self.exit_code = s
-            return true
-        return false
-
-    def close(var self):
-        """End the program and the emulator."""
-        if self.id != 0:
-            term_close(self.id)
-            self.id = 0
-
-    def history(self) -> str:
-        """The terminal's history and screen, with colors (to save).
-
-        returns: the text.
-        """
-        if self.id == 0:
-            return ""
-        return term_history(self.id)
+        return self.id != 0 and self.exit_code < 0
 
     def title(self) -> str:
         """The tab's title: its name, the title the program set, its end.
@@ -142,21 +90,12 @@ class TermTab:
         """
         var t = self.name
         if self.id != 0:
-            var pt = term_title(self.id)
+            var pt = self.prog_title
             if pt != "" and self.kind != "agent":
                 t = t + ": " + pt
         if self.exit_code >= 0:
             t = t + f" (exit {self.exit_code})"
         return t
-
-    def take_clipboard(self) -> str:
-        """What the program put on the clipboard (OSC 52).
-
-        returns: the text ("" for none).
-        """
-        if self.id == 0:
-            return ""
-        return term_clipboard(self.id)
 
     def mode(self) -> int:
         """The program's terminal modes.
@@ -165,39 +104,76 @@ class TermTab:
         """
         if self.id == 0:
             return 0
-        return term_mode(self.id)
+        return self.modes
 
-    def fit(var self, cols: int, rows: int):
+    def show(var self, st: dict[str, str]):
+        """Take the screen the server sent.
+
+        st: its `term:<tid>` state.
+        """
+        var n = st.get("n").unwrap_or("0").parse_int().unwrap_or(0)
+        var rows: list[str] = []
+        for i in range(n):
+            rows.append(st.get(f"r{i}").unwrap_or(""))
+        self.screen = rows
+        self.cursor = st.get("c").unwrap_or("-1").parse_int().unwrap_or(-1)
+        self.modes = st.get("m").unwrap_or("0").parse_int().unwrap_or(0)
+        self.scrolled = st.get("s").unwrap_or("0").parse_int().unwrap_or(0)
+
+    def take_out(var self) -> list[(str, Writer)]:
+        """The input to send, in order.
+
+        returns: it.
+        """
+        var o = self.out.clone()
+        self.out = []
+        return o
+
+    def __queue(var self, op: str, w: own Writer):
+        """Queue input for the program's side.
+
+        op: what it is.
+        w: its arguments.
+        """
+        if self.id == 0:
+            return
+        self.out.append((op, move w))
+
+    def fit(var self, cols: int, rows: int) -> bool:
         """Resize the terminal to its pane.
 
         cols: the width.
         rows: the height.
+        returns: whether the size changed (the screen sent is then old).
         """
         if cols < 2 or rows < 1:
-            return
+            return false
         if cols != self.cols or rows != self.rows:
             self.cols = cols
             self.rows = rows
-            if self.id != 0:
-                term_resize(self.id, cols, rows)
+            var w = Writer()
+            w.i(cols)
+            w.i(rows)
+            self.__queue("resize", w)
+            return self.id != 0
+        return false
 
     def draw(var self, t: var Terminal, r: Rect, focused: bool):
-        """Draw the emulator's cells in a rectangle; the cursor shows there
-        when the terminal has the focus.
+        """Draw the screen the server sent in a rectangle (the editor
+        fitted it first); the cursor shows there when the terminal has the
+        focus.
 
         t: the terminal patedit draws on.
-        r: the rectangle (the emulator is resized to it).
+        r: the rectangle.
         focused: whether the pane has the focus.
         """
-        self.fit(r.w, r.h)
         if self.id == 0:
             with a = t.at(r):
                 t.put(0, 0, "(not started)", Style(GRAY, -1, ITALIC))
             return
-        var text = term_render(self.id)
         with a = t.at(r):
             var y = 0
-            for line in text.split("\n"):
+            for line in self.screen:
                 if y >= r.h:
                     break
                 for run in line.split("\x01"):
@@ -224,24 +200,49 @@ class TermTab:
                 var msg = f" history -{self.scrolled} "
                 t.put(max(0, r.w - len(msg)), 0, msg, Style(0, 6, BOLD))
             if focused and self.scrolled == 0:
-                var c = term_cursor(self.id)
+                var c = self.cursor
                 if c >= 0:
                     t.set_cursor(c % 65536, c / 65536)
 
     # ---- input ----------------------------------------------------------
 
-    def send(self, s: str):
+    def send(var self, s: str):
         """Send bytes to the program (a NUL apart: a pat string cannot
         hold one).
 
         s: the bytes; `\\x00` written as the text "<NUL>".
         """
-        if self.id == 0:
-            return
         if s == "<NUL>":
-            term_write_byte(self.id, 0)
+            self.__queue("nul", Writer())
         elif s != "":
-            term_write(self.id, s)
+            var w = Writer()
+            w.s(s)
+            self.__queue("bytes", w)
+
+    def __scroll(var self, lines: int, bottom: bool):
+        """Scroll the view through the history (the server's emulator).
+
+        lines: up (negative: down).
+        bottom: back to the live screen instead.
+        """
+        var w = Writer()
+        w.i(lines)
+        w.b(bottom)
+        self.__queue("scroll", w)
+
+    def __select(var self, action: int, col: int, row: int):
+        """Select in the screen (the server's emulator): 0 start, 1
+        extend, 2 clear.
+
+        action: the action.
+        col: the cell's column.
+        row: its row.
+        """
+        var w = Writer()
+        w.i(action)
+        w.i(col)
+        w.i(row)
+        self.__queue("select", w)
 
     def key(var self, e: Event):
         """Forward a key in the encoding the program asked for; the view
@@ -252,8 +253,9 @@ class TermTab:
         if self.id == 0:
             return
         if self.scrolled > 0:
-            self.scrolled = term_scroll(self.id, 0, true)
-        term_select(self.id, 2, 0, 0)
+            self.__scroll(0, true)
+            self.scrolled = 0
+        self.__select(2, 0, 0)
         self.send(encode_key(e, self.mode()))
 
     def paste(var self, text: str):
@@ -264,11 +266,12 @@ class TermTab:
         if self.id == 0:
             return
         if self.scrolled > 0:
-            self.scrolled = term_scroll(self.id, 0, true)
+            self.__scroll(0, true)
+            self.scrolled = 0
         var body = text.replace("\r\n", "\r").replace("\n", "\r")
         if self.mode() & MODE_BRACKETED_PASTE != 0:
             body = "\x1b[200~" + body.replace("\x1b[201~", "") + "\x1b[201~"
-        term_write(self.id, body)
+        self.send(body)
 
     def focus(var self, on: bool):
         """Report the pane's focus to the program when it asked for it.
@@ -280,7 +283,7 @@ class TermTab:
             return
         self.focused_sent = v
         if self.mode() & MODE_FOCUS != 0:
-            term_write(self.id, "\x1b[I" if on else "\x1b[O")
+            self.send("\x1b[I" if on else "\x1b[O")
 
     def scroll(var self, lines: int):
         """Scroll the view through the history.
@@ -288,28 +291,28 @@ class TermTab:
         lines: up (negative: down).
         """
         if self.id != 0:
-            self.scrolled = term_scroll(self.id, lines)
+            self.__scroll(lines, false)
 
-    def mouse(var self, e: Event, r: Rect) -> str:
+    def mouse(var self, e: Event, r: Rect) -> bool:
         """Handle a mouse event inside the terminal: reported to the
         program when it turned the mouse on (unless shift is held: then,
         and otherwise, the wheel scrolls the history and a drag selects).
 
         e: the event (screen cells).
         r: the terminal's rectangle.
-        returns: a selection finished by this event, to copy ("" for
-        none).
+        returns: whether a selection was finished by this event (the
+            editor then asks the server for its text, to copy).
         """
         if self.id == 0:
-            return ""
+            return false
         var col = max(0, min(e.x - r.x, r.w - 1))
         var row = max(0, min(e.y - r.y, r.h - 1))
         var m = self.mode()
         if m & MODE_MOUSE_ANY != 0 and e.mods & SHIFT == 0 and not self.selecting:
             var s = encode_mouse(e, col, row, m)
             if s != "":
-                term_write(self.id, s)
-            return ""
+                self.send(s)
+            return false
         if e.button == "wheel_up" or e.button == "wheel_down":
             var up = e.button == "wheel_up"
             if m & MODE_ALT_SCREEN != 0 and m & MODE_ALT_SCROLL != 0:
@@ -317,26 +320,26 @@ class TermTab:
                 var k = "\x1bOA" if up else "\x1bOB"
                 if m & MODE_APP_CURSOR == 0:
                     k = "\x1b[A" if up else "\x1b[B"
-                term_write(self.id, k + k + k)
+                self.send(k + k + k)
             else:
-                self.scrolled = term_scroll(self.id, 3 if up else -3)
-            return ""
+                self.__scroll(3 if up else -3, false)
+            return false
         if e.button == "left" and e.action == "press":
-            term_select(self.id, 0, col, row)
+            self.__select(0, col, row)
             self.selecting = true
             self.sel_from = row * 65536 + col
-            return ""
+            return false
         if self.selecting and (e.action == "drag" or e.action == "move"):
-            term_select(self.id, 1, col, row)
-            return ""
+            self.__select(1, col, row)
+            return false
         if self.selecting and e.action == "release":
             self.selecting = false
             if row * 65536 + col == self.sel_from:
-                term_select(self.id, 2, 0, 0)
-                return ""
-            term_select(self.id, 1, col, row)
-            return term_selection(self.id)
-        return ""
+                self.__select(2, 0, 0)
+                return false
+            self.__select(1, col, row)
+            return true
+        return false
 
 def __mods_param(mods: int) -> int:
     """xterm's modifier parameter.

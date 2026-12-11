@@ -31,7 +31,7 @@ private TITLES = [
 class GitPanel:
     """The Git tab's state.
 
-    st: the repository's status, as last read.
+    st: the repository's status, as the server last sent it.
     busy: what a push, pull or fetch in progress says ("" when none).
     all: the files listed: the status's, then the files changed since the
     last look that git does not list (section "unseen").
@@ -46,13 +46,6 @@ class GitPanel:
     ("changes", "untracked" or "all" for both; "" when none).
     confirm_dirty: how many of those files are open in a tab with unsaved
     edits (the confirmation says so).
-    dirty: whether the status must be read again (the watcher saw a
-    change).
-    refreshed_at: when it was last read.
-    checked_at: when the git directory was last looked at.
-    gdir: the repository's git directory ("" before it is known).
-    stamp: its index's and HEAD's state when last read (a commit or a
-    `git add` made outside patedit changes it).
     list_y: the screen row of the list's first row in the last frame.
     rows: the list's rows in the last frame: a file's index, or -1 for
     a section's title.
@@ -68,11 +61,6 @@ class GitPanel:
     confirm: int = -1
     confirm_sec: str = ""
     confirm_dirty: int = 0
-    dirty: bool = true
-    refreshed_at: float = -100.0
-    checked_at: float = -100.0
-    gdir: str = ""
-    stamp: str = ""
     list_y: int = 0
     rows: list[int] = []
 

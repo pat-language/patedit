@@ -5,7 +5,8 @@ from std.fs import write_file
 from std.crypto import random_bytes
 from std.process import run_process, env_var, set_env
 from patty.term import Terminal, headless
-from patedit.app import App, Options, new_app, state_dir_of
+from patedit.app import App, Options, new_app
+from patedit.server import state_dir_of
 from patedit.watcher import watch_start
 from patedit.files import mkdir_p
 from std.fs import realpath

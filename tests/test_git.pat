@@ -301,6 +301,27 @@ def test_git_title_plus_minus_stages_and_unstages_all():
     frames(a, t)
     assert __sh(root, ["diff", "--cached", "--name-only"]).trim() == ""
 
+def __until_count(a: var App, t: var Terminal, section: str, n: int) -> bool:
+    """Run frames until the Git tab's status lists some files in a section
+    (the server reads the status by itself: at most twice a second after
+    a change the watcher saw, and when the index or HEAD changed, looked
+    at every 2 seconds).
+
+    a: the editor.
+    t: the terminal.
+    section: the section.
+    n: the files awaited there.
+    returns: whether they were listed within 5 seconds.
+    """
+    var waited = 0
+    while waited < 5000:
+        frames(a, t)
+        if a.git.st.count(section) == n:
+            return true
+        sleep_ms(20)
+        waited += 20
+    return false
+
 def __click_at(a: var App, t: var Terminal, needle: str, dx: int):
     """Click on the screen row that holds a text, `dx` columns left of the
     sidebar's right edge.
@@ -442,14 +463,10 @@ def test_git_refreshes_on_changes():
     __git_tab(a, t)
     assert a.git.st.count("changes") == 1
     write_file(root + "/b.txt", "bee2\n")
-    a.git.dirty = true
-    a.git.refreshed_at = -100.0
-    frames(a, t)
-    assert a.git.st.count("changes") == 2
+    watch_scan()
+    assert __until_count(a, t, "changes", 2)
     __sh(root, ["add", "b.txt"])
-    a.git.checked_at = -100.0
-    frames(a, t)
-    assert a.git.st.count("staged") == 2
+    assert __until_count(a, t, "staged", 2)
 
 def test_unseen_marks_and_head_reset():
     """In a repository the sidebar's tabs are Files and Git: a file changed
@@ -506,8 +523,11 @@ def test_unseen_marks_and_head_reset():
     assert t.screen().contains("-bee, edited before")
     # a commit in a terminal: HEAD moves, everything is seen
     __sh(root, ["commit", "-q", "-am", "from a terminal"])
-    a.git.checked_at = -100.0
-    frames(a, t)
+    var waited = 0
+    while a.changed != [] and waited < 5000:
+        frames(a, t)
+        sleep_ms(20)
+        waited += 20
     assert a.changed == []
     s = t.screen()
     assert not s.contains("●M")

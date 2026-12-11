@@ -17,6 +17,14 @@ is listed in the sidebar's Changed tab. Leaving a file one has looked at
 for a second (or Mark as seen) is a look. A buffer with unsaved edits
 whose file changes shows the difference until the user keeps theirs or
 takes the disk's.
+
+The editor is the client: it draws, takes keys and the mouse, holds the
+open files' working copies and the clipboard. The files on disk, the
+terminals' programs, git, the search and the project's state are the
+server's (server.pat), reached only through the connection (`conn`,
+client.pat): requests, edits and terminal input go out, numbered; the
+server's states (the tree, git, the search, the terminals' screens, the
+open files' bases on disk) and notices come back.
 """
 
 from patty.term import Terminal, Tabs
@@ -24,7 +32,7 @@ from patty.style import Style, rgb, BOLD, DIM, ITALIC, GRAY, REVERSE, UNDERLINE
 from patty.layout import Rect, fixed, fraction
 from patty.input import Event, SHIFT, ALT, CTRL, SUPER
 from patty.width import truncate, text_width, graphemes, grapheme_width
-from std.fs import read_file, write_file, exists
+from std.fs import exists
 from std.time import perf_counter
 from std.process import env_var, run_process
 from doc import Doc, Pos, new_doc
@@ -34,40 +42,29 @@ from highlight import Lexer, lexer_for, lang_of, comment_prefix
 from palette import Palette
 from keys import Binding, bindings, commands, key_for
 from theme import Theme, all_themes, theme_named, default_theme
-from git import (
-    GitJob,
-    no_job,
-    start_job,
-    job_result,
-    push_args,
-    failure_kind,
-    last_lines,
-    ref_range,
-    read_status,
-    git_dir,
-    diff_sides,
-    stage,
-    unstage,
-    stage_all,
-    unstage_all,
-    discard,
-    discard_many,
-    commit,
+from proto import (
+    Writer,
+    Reader,
+    GitFile,
+    GitStatus,
+    GitResult,
+    Hit,
+    SearchState,
+    put_git_file,
+    get_git_file,
+    get_git_result,
+    get_hit,
 )
+from client import Conn
+from transport import Link, local_link
 from gitpanel import GitPanel
-from proto import GitFile, GitResult, Hit, SearchState
 from help import Help
 from mdrender import MdRow, Seg, render, render_table
-from agents import Agent, agent_list, agents_file, add_agent, session_commands, new_uuid, first_word
 from agentform import AgentForm
 from diff import diff_lines, unified, Hunk
-from native import set_term_colors, term_syncing
 from treesit import hl_drop
-from watcher import watch_events, watch_files, watch_dirs, watch_baseline, watch_scan
 from opener import open_send
-from files import stat, mkdir_p, write_atomic, is_binary
 from matcher import Matcher, matcher
-from search import search_start, search_poll
 from std.json import Json
 from json import (
     parse,
@@ -126,6 +123,38 @@ class TreeRow:
     depth: int
     is_dir: bool
 
+class GitJobView:
+    """The push, pull or fetch the server runs in the background, as the
+    client knows it.
+
+    kind: "push", "pull" or "fetch" ("" when none runs).
+    note: what the status bar says while it runs.
+    """
+    kind: str = ""
+    note: str = ""
+
+    def busy(self) -> bool:
+        """Whether one runs.
+
+        returns: true while it runs.
+        """
+        return self.kind != ""
+
+@clone
+class AgentRow:
+    """An agent the new-terminal list offers (the server reads the
+    configured ones).
+
+    command: the command starting it.
+    resume: the command resuming its session.
+    name: its name ("" for the command's program).
+    label: what the list shows.
+    """
+    command: str
+    resume: str
+    name: str
+    label: str
+
 class MdCache:
     """A preview's rendering, kept while its text, width and theme stay.
 
@@ -156,6 +185,7 @@ class App:
 
     root: the project's directory (absolute).
     opts: the options.
+    conn: the connection to the server.
     docs: the open files, in the main pane's tab order.
     active: the shown file (-1: none).
     terms: the terminal tabs.
@@ -201,7 +231,7 @@ class App:
     find_field: the find bar's field with the focus (0 find, 1 replace).
     search_query: the Search tab's query.
     search_ran: the query the listed results are for.
-    search_gen: the search's generation (patedit.search), -1 before any.
+    search_gen: the number of the search asked for, -1 before any.
     search_prog: the search's progress (its hits left out).
     search_hits: the matching lines found, file after file.
     search_rows: the Search tab's rows: a hit's index, or for a file's
@@ -235,7 +265,6 @@ class App:
     nowrap: the files whose lines do not wrap (Alt+Z).
     git_head: the commit HEAD named when the status was last read (a
     change marks every file as seen; kept in the state file).
-    git_job: the push, pull or fetch running in the background.
     help: the help screen (F1).
     agent_form: the *New agent* form.
     md: each Markdown preview's rendering, by its tab's name.
@@ -254,9 +283,22 @@ class App:
     it).
     colors_set: the theme the terminals' colors were last set for.
     git: the Git tab.
+    next_tid: the next terminal tab's number on the connection.
+    watching: the terminal whose screen the server sends (0: none).
+    agent_rows: the agents the new-terminal list offers (read when it
+    opens).
+    bases: each open file's count of changes on disk taken (by document
+    number).
+    base_due: the open files whose base on disk changed, to take.
+    clips: what the terminals' programs put on the clipboard, to copy.
+    head_moved: whether HEAD moved (every file is then seen).
+    diffs_due: whether the diff tabs are to compute again (git's status
+    changed).
+    git_job: the push, pull or fetch the server runs in the background.
     """
     root: str
     opts: Options
+    conn: Conn
     docs: list[Doc] = []
     active: int = -1
     terms: list[TermTab] = []
@@ -322,7 +364,6 @@ class App:
     redraw: bool = false
     nowrap: set[str] = set()
     git_head: str = ""
-    git_job: GitJob = no_job()
     help: Help = Help()
     agent_form: AgentForm = AgentForm()
     md: dict[str, MdCache] = {}
@@ -335,6 +376,318 @@ class App:
     theme_kept: str = ""
     colors_set: str = ""
     git: GitPanel = GitPanel()
+    next_tid: int = 1
+    watching: int = 0
+    agent_rows: list[AgentRow] = []
+    bases: dict[int, str] = {}
+    base_due: list[int] = []
+    clips: list[str] = []
+    head_moved: bool = false
+    diffs_due: bool = false
+    git_job: GitJobView = GitJobView()
+    # ---- the connection ---------------------------------------------------
+
+    def __drain(var self):
+        """Send the documents' edits and the terminals' input made since
+        the last exchange, in order."""
+        for i in range(len(self.docs)):
+            if self.docs[i].tracked and len(self.docs[i].ops) > 0:
+                var id = self.docs[i].id
+                for op in self.docs[i].take_ops():
+                    self.conn.edit(id, op.version, op.l0, op.c0, op.l1, op.c1, op.text)
+        for i in range(len(self.terms)):
+            if len(self.terms[i].out) > 0:
+                var tid = self.terms[i].id
+                for x in self.terms[i].take_out():
+                    self.conn.input(tid, x[0], x[1])
+
+    def __send(var self, op: str, args: Writer):
+        """Send a request whose answer is not awaited (after the edits and
+        input made before it).
+
+        op: what is asked.
+        args: its arguments.
+        """
+        self.__drain()
+        self.conn.request(op, args)
+
+    def __call(var self, op: str, args: Writer) -> Reader:
+        """Send a request and wait for its answer (after the edits and
+        input made before it); the states received meanwhile are taken.
+
+        op: what is asked.
+        args: its arguments.
+        returns: the answer's fields.
+        """
+        self.__drain()
+        var r = self.conn.call(op, args)
+        self.__take()
+        return r
+
+    def __ask(var self, op: str, arg: str) -> Reader:
+        """A request of one text argument, its answer awaited.
+
+        op: what is asked.
+        arg: the argument.
+        returns: the answer's fields.
+        """
+        var w = Writer()
+        w.s(arg)
+        return self.__call(op, w)
+
+    def sync(var self):
+        """Exchange with the server: send the edits and input made, take
+        its states and its notices (files changed on disk, what a program
+        copied, a push that ended)."""
+        self.__drain()
+        self.conn.pump()
+        self.__take()
+        var rounds = 0
+        while rounds < 8:
+            # a new status first (HEAD moved: every file seen), then the
+            # notices that came after it
+            self.__after_git()
+            var ns = self.conn.take_notices()
+            var due = self.base_due.clone()
+            self.base_due = []
+            if len(ns) == 0 and len(due) == 0 and not self.head_moved and not self.diffs_due:
+                break
+            for n in ns:
+                match n[0]:
+                    case "fs":
+                        self.__files_changed(n[1])
+                    case "clip":
+                        var r = Reader(n[1])
+                        r.i()
+                        self.clips.append(r.s())
+                    case "job":
+                        self.__job_done(n[1])
+                    case _:
+                        pass
+            for id in due:
+                self.__base_changed(id)
+            self.__after_git()
+            rounds += 1
+
+    def __take(var self):
+        """Take the server's states that changed: the tree, git, the
+        search, the terminals; an open file's base on disk is taken
+        later (`sync`)."""
+        var names = self.conn.touched()
+        if len(names) == 0:
+            return
+        self.redraw = true
+        for name in names:
+            if name == "tree":
+                self.__take_tree()
+            elif name == "git":
+                self.__take_git()
+            elif name == "search":
+                self.__take_search()
+            elif name == "terms":
+                self.__take_terms()
+            elif name.starts_with("term:"):
+                var tid = name.byte_slice(5, name.byte_len()).parse_int().unwrap_or(0)
+                for k in range(len(self.terms)):
+                    if self.terms[k].id == tid:
+                        self.terms[k].show(self.conn.entries(name))
+            elif name.starts_with("doc:"):
+                var id = name.byte_slice(4, name.byte_len()).parse_int().unwrap_or(0)
+                if not self.base_due.contains(id):
+                    self.base_due.append(id)
+
+    def __take_tree(var self):
+        """The project's files and empty directories, from the `tree`
+        state."""
+        var e = self.conn.entries("tree")
+        var files: list[str] = []
+        var dirs: list[str] = []
+        for k in e.keys():
+            if e[k] == "d":
+                dirs.append(k)
+            elif e[k] == "f":
+                files.append(k)
+        self.files = sorted(files)
+        self.empty_dirs = sorted(dirs)
+        self.tree_dirty = true
+
+    def __take_git(var self):
+        """The repository's status, from the `git` state; HEAD having
+        moved, every file becomes seen (`__after_git`)."""
+        var e = self.conn.entries("git")
+        var st = GitStatus()
+        st.repo = e.get("repo").unwrap_or("0") == "1"
+        st.error = e.get("error").unwrap_or("")
+        st.branch = e.get("branch").unwrap_or("")
+        st.oid = e.get("oid").unwrap_or("")
+        st.upstream = e.get("upstream").unwrap_or("")
+        st.ahead = e.get("ahead").unwrap_or("0").parse_int().unwrap_or(0)
+        st.behind = e.get("behind").unwrap_or("0").parse_int().unwrap_or(0)
+        var n = e.get("n").unwrap_or("0").parse_int().unwrap_or(0)
+        for k in range(n):
+            var r = Reader(e.get(f"f{k}").unwrap_or(""))
+            st.files.append(get_git_file(r))
+        self.git.busy = e.get("busy").unwrap_or("")
+        if st.repo:
+            var oid = st.oid
+            if self.git_head != "" and oid != self.git_head:
+                self.head_moved = true
+            self.git_head = oid
+        self.git.st = st
+        self.git.sync(self.changed)
+        self.git.clamp()
+        self.diffs_due = true
+
+    def __after_git(var self):
+        """What follows a new git status: HEAD moved, every file becomes
+        seen; the open diffs compute again."""
+        if self.head_moved:
+            self.head_moved = false
+            self.reset_seen()
+            self.say("HEAD moved: every file is marked as seen")
+            self.git.sync(self.changed)
+            self.git.clamp()
+        if self.diffs_due:
+            self.diffs_due = false
+            for i in range(len(self.docs)):
+                var name = self.docs[i].name
+                if name.starts_with("git:"):
+                    var m = __diff_mode(name)
+                    var text = self.__git_diff_text(m[1], m[0])
+                    if text != self.docs[i].text():
+                        self.docs[i].set_text(text)
+                        self.docs[i].saved_version = self.docs[i].version
+
+    def __take_search(var self):
+        """The search's results and progress, from the `search` state (those
+        of the search the Search tab ran)."""
+        var e = self.conn.entries("search")
+        if e.get("sid").unwrap_or("-1").parse_int().unwrap_or(-1) != self.search_gen:
+            return
+        var n = e.get("n").unwrap_or("0").parse_int().unwrap_or(0)
+        if n < len(self.search_hits):
+            self.search_hits = []
+            self.search_rows = []
+            self.search_counts = {}
+        for k in range(len(self.search_hits), n):
+            var r = Reader(e.get(f"h{k}").unwrap_or(""))
+            var h = get_hit(r)
+            var at = len(self.search_hits)
+            if at == 0 or self.search_hits[at - 1].path != h.path:
+                self.search_rows.append(-1 - at)
+                self.search_counts[h.path] = 0
+            self.search_rows.append(at)
+            self.search_counts[h.path] = self.search_counts[h.path] + h.count
+            self.search_hits.append(h)
+        var p = SearchState()
+        p.gen = self.search_gen
+        p.query = self.search_ran
+        p.files = e.get("files").unwrap_or("0").parse_int().unwrap_or(0)
+        p.searched = e.get("searched").unwrap_or("0").parse_int().unwrap_or(0)
+        p.skipped = e.get("skipped").unwrap_or("0").parse_int().unwrap_or(0)
+        p.matches = e.get("matches").unwrap_or("0").parse_int().unwrap_or(0)
+        p.capped = e.get("capped").unwrap_or("0") == "1"
+        p.done = e.get("done").unwrap_or("0") == "1"
+        self.search_prog = p
+
+    def __take_terms(var self):
+        """The terminals' titles and ends, from the `terms` state: a program
+        that ended is said."""
+        for k in range(len(self.terms)):
+            var tid = self.terms[k].id
+            if tid == 0:
+                continue
+            self.terms[k].prog_title = self.conn.get("terms", f"t{tid}")
+            var x = self.conn.get("terms", f"x{tid}")
+            if x == "":
+                continue
+            var code = x.parse_int().unwrap_or(-1)
+            if code >= 0 and self.terms[k].exit_code < 0:
+                var nm = self.terms[k].name
+                self.say(nm + " exited")
+            self.terms[k].exit_code = code
+
+    def __files_changed(var self, body: str):
+        """Files changed on disk (a notice): deleted, added, changed.
+
+        body: the notice's fields: `n (kind path open text)*`.
+        """
+        var r = Reader(body)
+        var n = r.i()
+        for k in range(n):
+            var kind = r.s()
+            var rel = r.s()
+            var open_ = r.b()
+            var text = r.s()
+            if kind == "D":
+                if self.doc_index(rel) >= 0:
+                    self.say(rel + " was deleted on disk")
+                self.__unchange(rel)
+                continue
+            if open_:
+                # an open file: its base on disk says it
+                continue
+            self.file_changed(rel, kind == "A", text, "")
+        self.redraw = true
+
+    def __base_changed(var self, id: int):
+        """An open file's base on disk changed: a change made outside
+        (reloaded, or the conflict shown) or its state after a save.
+
+        id: the document's number.
+        """
+        var di = -1
+        for i in range(len(self.docs)):
+            if self.docs[i].id == id:
+                di = i
+        if di < 0:
+            return
+        var name = f"doc:{id}"
+        var st = self.conn.get(name, "stat")
+        var ext = self.conn.get(name, "ext")
+        if ext == self.bases.get(id).unwrap_or("0"):
+            self.docs[di].disk_stat = st
+            return
+        self.bases[id] = ext
+        var rel = self.docs[di].name
+        self.file_changed(rel, false, self.conn.get(name, "text"), st)
+        self.redraw = true
+
+    def __close_server_doc(var self, i: int):
+        """Tell the server a document closed (its working copy dropped).
+
+        i: the document's index.
+        """
+        if not self.docs[i].tracked:
+            return
+        var id = self.docs[i].id
+        var w = Writer()
+        w.i(id)
+        self.__send("close", w)
+        self.conn.forget(f"doc:{id}")
+        self.bases.remove(id)
+
+    def __read(var self, rel: str) -> Option[str]:
+        """A file's text on disk (the server's).
+
+        rel: its path (relative to the project, or absolute).
+        returns: the text, None when it does not exist.
+        """
+        var r = self.__ask("read", rel)
+        var there = r.b()
+        var text = r.s()
+        if not there:
+            return None
+        return Some(text)
+
+    def __exists(var self, rel: str) -> bool:
+        """Whether a path exists on the server.
+
+        rel: the path (relative to the project, or absolute).
+        returns: whether it does.
+        """
+        return self.__ask("stat", rel).s() != ""
+
     # ---- documents ------------------------------------------------------
 
     def say(var self, msg: str):
@@ -446,45 +799,49 @@ class App:
         user: whether the user asked.
         returns: its index, -1 when it cannot be read.
         """
-        if user and not preview:
-            var bin = self.abs_path(rel)
-            var bst = stat(bin)
-            if bst != "" and not bst.ends_with(" d") and is_binary(bin):
-                # a PDF, an office file, an image: the system's own application
-                self.open_external(bin, rel)
-                return -1
         var have = self.doc_index(rel)
         if have >= 0:
+            if user and not preview and self.__ask("binary", self.abs_path(rel)).b():
+                # a PDF, an office file, an image: the system's own application
+                self.open_external(self.abs_path(rel), rel)
+                return -1
             self.set_active(have, user)
             if user and not preview:
                 self.docs[have].preview = false
             return have
         var path = self.abs_path(rel)
-        var st = stat(path)
-        if st == "" or st.ends_with(" d"):
+        var a = Writer()
+        a.i(self.next_id)
+        a.s(path)
+        a.s(rel)
+        a.b(user)
+        a.b(preview)
+        a.b(not self.seen.contains(rel))
+        var r = self.__call("open", a)
+        var status = r.s()
+        if status == "binary":
+            # a PDF, an office file, an image: the system's own application
+            self.open_external(path, rel)
+            return -1
+        if status != "ok":
             self.say("cannot open " + rel)
             return -1
-        var text = ""
-        var readonly = false
-        var size = st.split(" ")[1].parse_int().unwrap_or(0)
-        if size > 64000000:
-            text = "(file too large to open: " + str(size) + " bytes)"
-            readonly = true
-        elif is_binary(path):
-            text = "(binary file: Enter or a double click opens it with the system's application)"
-            readonly = true
-        else:
-            match read_file(path):
-                case Ok(s):
-                    text = s
-                case Err(e):
-                    text = "(cannot read: " + e.message() + ")"
-                    readonly = true
+        var text = r.s()
+        var readonly = r.b()
+        var st = r.s()
+        var has_base = r.b()
+        var baseline = r.s()
         var d = new_doc(self.next_id, path, rel, text)
         self.next_id += 1
         d.readonly = readonly
         d.disk_stat = st
         d.preview = preview
+        if not readonly:
+            # the server keeps a working copy: the edits go to it
+            d.tracked = true
+            var e: dict[str, str] = {"stat": st, "ext": "0"}
+            self.conn.known(f"doc:{d.id}", e)
+            self.bases[d.id] = "0"
         d.wrap = not self.nowrap.contains(rel)
         if self.positions.contains(rel):
             var p = self.positions[rel]
@@ -494,11 +851,10 @@ class App:
             d.scroll_x = p[3]
             d.reveal = false
         if not self.seen.contains(rel):
-            match watch_baseline(rel):
-                case Some(b):
-                    self.seen[rel] = b.replace("\r\n", "\n")
-                case None:
-                    self.seen[rel] = d.text()
+            if has_base:
+                self.seen[rel] = baseline.replace("\r\n", "\n")
+            else:
+                self.seen[rel] = d.text()
         # a preview tab replaces the preview tab left untouched
         var slot = -1
         if preview:
@@ -508,6 +864,7 @@ class App:
         if slot >= 0:
             self.__remember(slot)
             hl_drop(self.docs[slot].id)
+            self.__close_server_doc(slot)
             self.docs[slot] = d
             self.docs[slot].shown_at = perf_counter()
             if self.active != slot:
@@ -538,6 +895,7 @@ class App:
         if perf_counter() - self.docs[i].shown_at >= 1.0 and i == self.active:
             self.mark_seen(i)
         hl_drop(self.docs[i].id)
+        self.__close_server_doc(i)
         var out: list[Doc] = []
         var k = 0
         while len(self.docs) > 0:
@@ -588,16 +946,20 @@ class App:
         i: its index.
         returns: whether it was written.
         """
-        if i < 0 or i >= len(self.docs) or self.docs[i].readonly:
+        if i < 0 or i >= len(self.docs) or self.docs[i].readonly or not self.docs[i].tracked:
             return false
-        var text = self.docs[i].text()
-        if self.docs[i].crlf:
-            text = text.replace("\n", "\r\n")
-        if not write_atomic(self.docs[i].path, text):
+        # the server writes its working copy at this version
+        var v = self.docs[i].version
+        var a = Writer()
+        a.i(self.docs[i].id)
+        a.i(v)
+        a.b(self.docs[i].crlf)
+        var r = self.__call("save", a)
+        if not r.b():
             self.say("cannot save " + self.docs[i].name)
             return false
-        self.docs[i].saved_version = self.docs[i].version
-        self.docs[i].disk_stat = stat(self.docs[i].path)
+        self.docs[i].saved_version = v
+        self.docs[i].disk_stat = r.s()
         self.docs[i].conflict = false
         self.docs[i].preview = false
         self.say("saved " + self.docs[i].name)
@@ -605,58 +967,16 @@ class App:
 
     # ---- the files on disk --------------------------------------------
 
-    def poll_files(var self):
-        """Take the watcher's news: files added, changed, removed."""
-        var evs = watch_events()
-        if len(evs) == 0:
-            return
-        self.git.dirty = true
-        var listing = false
-        for ev in evs:
-            if ev.byte_len() < 3:
-                continue
-            var kind = ev.byte_slice(0, 1)
-            var rel = ev.byte_slice(2, ev.byte_len())
-            if kind == "D":
-                listing = true
-                var di = self.doc_index(rel)
-                if di >= 0:
-                    self.say(rel + " was deleted on disk")
-                self.__unchange(rel)
-                continue
-            if kind == "R":
-                listing = true
-                continue
-            if kind == "A":
-                listing = true
-            self.file_changed(rel, kind == "A")
-        if listing:
-            self.files = watch_files()
-            self.empty_dirs = watch_dirs()
-            self.tree_dirty = true
-        self.redraw = true
-
-    def file_changed(var self, rel: str, added: bool):
-        """A file changed on disk: reload its clean buffer (or show the
-        conflict under unsaved edits), update its marks and the changed
-        list, and reveal it in follow mode.
+    def file_changed(var self, rel: str, added: bool, text: str, st: str):
+        """A file changed on disk (the server read it): reload its clean
+        buffer (or show the conflict under unsaved edits), update its marks
+        and the changed list, and reveal it in follow mode.
 
         rel: its relative path.
         added: whether it is new.
+        text: its text now (CR LF made LF).
+        st: its state on disk ("" when not known).
         """
-        var path = self.abs_path(rel)
-        var st = stat(path)
-        if st == "" or is_binary(path):
-            return
-        var size = st.split(" ")[1].parse_int().unwrap_or(0)
-        if size > 64000000:
-            return
-        var text = ""
-        match read_file(path):
-            case Ok(s):
-                text = s.replace("\r\n", "\n")
-            case Err(e):
-                return
         var di = self.doc_index(rel)
         var pv = self.doc_index("preview:" + rel)
         if pv >= 0 and di < 0 and self.docs[pv].text() != text:
@@ -667,11 +987,11 @@ class App:
             if di >= 0:
                 self.seen[rel] = self.docs[di].text()
             else:
-                match watch_baseline(rel):
-                    case Some(b):
-                        self.seen[rel] = b.replace("\r\n", "\n")
-                    case None:
-                        self.seen[rel] = "" if added else text
+                var b = self.__ask("baseline", rel)
+                if b.b():
+                    self.seen[rel] = b.s().replace("\r\n", "\n")
+                else:
+                    self.seen[rel] = "" if added else text
         # the first line that differs from what was shown before
         var before = self.docs[di].buf.all_lines() if di >= 0 else self.seen[rel].split("\n")
         var lines = text.split("\n")
@@ -680,12 +1000,14 @@ class App:
         var conflict = false
         if di >= 0:
             if text == self.docs[di].text():
-                self.docs[di].disk_stat = st
+                if st != "":
+                    self.docs[di].disk_stat = st
                 return
             if not self.docs[di].dirty():
                 self.docs[di].set_text(text)
                 self.docs[di].saved_version = self.docs[di].version
-                self.docs[di].disk_stat = st
+                if st != "":
+                    self.docs[di].disk_stat = st
             else:
                 conflict = true
                 var mine = self.docs[di].buf.all_lines()
@@ -761,9 +1083,26 @@ class App:
 
     # ---- terminals ------------------------------------------------------
 
+    def __agent_cmds(var self, cmd: str, resume: str) -> (str, str, str):
+        """An agent's start and resume commands for a new tab (a Claude Code
+        command, or one with `{session}`, gets a session id of its own).
+
+        cmd: the agent's command.
+        resume: the command resuming its session.
+        returns: the start command, the resume command, the command's
+            program.
+        """
+        var a = Writer()
+        a.s(cmd)
+        a.s(resume)
+        var r = self.__call("agent_cmds", a)
+        var start = r.s()
+        var res = r.s()
+        return (start, res, r.s())
+
     def default_terms(var self):
         """The first session's terminals: the agent, a shell."""
-        var cmds = session_commands(self.opts.agent, self.opts.agent_resume, new_uuid())
+        var cmds = self.__agent_cmds(self.opts.agent.clone(), self.opts.agent_resume.clone())
         var ag = TermTab("agent", "agent", cmds[0], cmds[1], self.root)
         ag.shell = self.opts.agent_shell
         self.terms = [ag, TermTab("shell", "shell", self.opts.shell, "", self.root)]
@@ -808,13 +1147,67 @@ class App:
         """
         var sz = self.__term_size(t)
         for i in range(len(self.terms)):
-            var prelude = histories[i] if i < len(histories) else ""
-            if prelude != "":
-                prelude = prelude + "\x1b[0m\x1b[2m──── restored session ────\x1b[0m\r\n"
-            if not self.terms[i].start(sz[0], sz[1], prelude, resuming):
+            var hist = histories[i] if i < len(histories) else ""
+            if not self.start_term(i, sz[0], sz[1], hist, resuming):
                 var nm = self.terms[i].name
                 self.say("cannot start " + nm)
         self.started = true
+
+    def start_term(var self, i: int, cols: int, rows: int, hist: str, resuming: bool) -> bool:
+        """Start a terminal tab's program on the server (a running one
+        ends first: a restart), under a new number.
+
+        i: the tab's index.
+        cols: its width.
+        rows: its height.
+        hist: its saved history's file in the state directory ("" for
+            none; `load_state` gives them).
+        resuming: run its resume command.
+        returns: whether it started.
+        """
+        if self.terms[i].id != 0:
+            self.__end_term(i)
+        var tid = self.next_tid
+        self.next_tid += 1
+        var a = Writer()
+        a.i(tid)
+        a.s(self.terms[i].name)
+        a.s(self.terms[i].kind)
+        a.s(self.terms[i].command)
+        a.s(self.terms[i].resume)
+        a.s(self.terms[i].cwd)
+        a.s(self.terms[i].shell)
+        a.i(max(2, cols))
+        a.i(max(1, rows))
+        a.s(hist)
+        a.b(resuming)
+        var ok = self.__call("term_start", a).b()
+        self.terms[i].id = tid if ok else 0
+        self.terms[i].cols = max(2, cols)
+        self.terms[i].rows = max(1, rows)
+        self.terms[i].exit_code = -1
+        self.terms[i].scrolled = 0
+        self.terms[i].screen = []
+        self.terms[i].prog_title = ""
+        self.terms[i].focused_sent = -1
+        return ok
+
+    def __end_term(var self, i: int):
+        """End a terminal tab's program on the server.
+
+        i: the tab's index.
+        """
+        var tid = self.terms[i].id
+        if tid == 0:
+            return
+        self.__drain()
+        var w = Writer()
+        w.i(tid)
+        self.__send("term_close", w)
+        self.conn.forget(f"term:{tid}")
+        self.terms[i].id = 0
+        if self.watching == tid:
+            self.watching = 0
 
     def new_term(var self, t: Terminal, kind: str):
         """Open a terminal tab and focus it.
@@ -841,7 +1234,8 @@ class App:
         resume: the command resuming its session ("" for none).
         title: the tab's title ("" for the command's program).
         """
-        var base = title.trim() if title.trim() != "" else first_word(cmd)
+        var cmds = self.__agent_cmds(cmd, resume)
+        var base = title.trim() if title.trim() != "" else cmds[2]
         if base == "":
             return
         var name = base
@@ -855,7 +1249,6 @@ class App:
             if taken:
                 name = f"{base} {k}"
                 k += 1
-        var cmds = session_commands(cmd, resume, new_uuid())
         var tt = TermTab(name, "agent", cmds[0], cmds[1], self.root)
         tt.shell = self.opts.agent_shell
         self.__open_term(t, tt)
@@ -867,31 +1260,25 @@ class App:
 
         returns: whether it was saved.
         """
-        var a = Agent(
-            self.agent_form.start.trim(),
-            self.agent_form.resume.trim(),
-            self.agent_form.name.trim(),
-        )
-        var conf = agents_file()
-        var why = add_agent(conf, a)
+        var a = Writer()
+        a.s(self.agent_form.start.trim())
+        a.s(self.agent_form.resume.trim())
+        var name = self.agent_form.name.trim()
+        a.s(name)
+        var r = self.__call("add_agent", a)
+        var why = r.s()
+        var conf = r.s()
         if why != "":
             self.agent_form.error = why
             return false
         self.agent_form.close()
-        self.say("agent saved: " + a.name + " (in " + conf + ")")
+        self.say("agent saved: " + name + " (in " + conf + ")")
         return true
 
     def edit_agents(var self):
         """Open the agents' configuration file in a tab (made, with a
         comment saying its format, when missing)."""
-        var conf = agents_file()
-        if not exists(conf):
-            var parts = conf.split("/")
-            mkdir_p("/".join(parts[0:len(parts) - 1]))
-            write_file(
-                conf,
-                "# patedit agents: `name: start command | resume command` per line\n# ({session}: the tab's session id, e.g.\n# my claude: claude --session-id {session} | claude --resume {session})\n",
-            )
+        var conf = self.__call("agents_file", Writer()).s()
         self.open_file(conf)
         self.focus = "main"
 
@@ -903,9 +1290,10 @@ class App:
         """
         var tt = move tab
         var sz = self.__term_size(t)
-        tt.start(sz[0], sz[1], "")
         self.terms.append(move tt)
-        self.term_active = len(self.terms) - 1
+        var k = len(self.terms) - 1
+        self.start_term(k, sz[0], sz[1], "", false)
+        self.term_active = k
         self.term_visible = true
         self.focus = "term"
 
@@ -916,7 +1304,7 @@ class App:
         """
         if i < 0 or i >= len(self.terms):
             return
-        self.terms[i].close()
+        self.__end_term(i)
         var rev: list[TermTab] = []
         while len(self.terms) > 0:
             match self.terms.pop():
@@ -953,25 +1341,22 @@ class App:
 
     def close_terms(var self):
         """End every terminal's program."""
-        for i in range(len(self.terms)):
-            self.terms[i].close()
+        self.__call("close_terms", Writer())
 
     def poll_terms(var self, t: var Terminal):
-        """Notice programs that ended, and what they put on the clipboard.
+        """Copy what the terminals' programs put on the clipboard (the
+        programs that ended were said as their state came).
 
         t: the terminal patedit draws on.
         """
-        for i in range(len(self.terms)):
-            if self.terms[i].poll():
-                var nm = self.terms[i].name
-                self.say(nm + " exited")
-            var c = self.terms[i].take_clipboard()
-            if c != "":
-                self.clipboard = c
-                t.copy(c)
+        var cs = self.clips.clone()
+        self.clips = []
+        for c in cs:
+            self.clipboard = c
+            t.copy(c)
         # a synchronized update held by a terminal is applied within 150 ms
         # even when its end never comes: look again soon
-        t.wait_ms = 50 if term_syncing() else 5000
+        t.wait_ms = 50 if self.conn.get("terms", "y") == "1" else 5000
 
     # ---- commands -------------------------------------------------------
 
@@ -1129,6 +1514,7 @@ class App:
             case "new_agent":
                 self.new_term(t, "agent")
             case "new_terminal":
+                self.__read_agents()
                 self.palette.show("terminals")
                 self.__filter_palette()
             case "add_agent":
@@ -1139,9 +1525,8 @@ class App:
             case "restart_term":
                 if self.term_active < len(self.terms):
                     var k = self.term_active
-                    self.terms[k].close()
                     var sz = self.__term_size(t)
-                    self.terms[k].start(sz[0], sz[1], "")
+                    self.start_term(k, sz[0], sz[1], "", false)
             case "close_term":
                 var k = self.term_active
                 self.close_term(k)
@@ -1190,13 +1575,13 @@ class App:
             case "close_tab":
                 self.close_doc(i)
             case "reload":
-                match read_file(self.docs[i].path):
-                    case Ok(s):
+                match self.__read(self.docs[i].path.clone()):
+                    case Some(s):
                         self.docs[i].set_text(s.replace("\r\n", "\n"))
                         self.docs[i].saved_version = self.docs[i].version
                         self.docs[i].conflict = false
-                    case Err(e):
-                        self.say("cannot reload: " + e.message())
+                    case None:
+                        self.say("cannot reload: " + self.docs[i].name + " is not on disk")
             case "mark_seen":
                 self.mark_seen(i)
             case "md_preview":
@@ -1217,7 +1602,9 @@ class App:
             case "keep_mine":
                 if self.docs[i].conflict:
                     self.docs[i].conflict = false
-                    self.docs[i].disk_stat = stat(self.docs[i].path)
+                    var bs = self.conn.get(f"doc:{self.docs[i].id}", "stat")
+                    if bs != "":
+                        self.docs[i].disk_stat = bs
                     self.say("kept your version (unsaved)")
             case "take_theirs":
                 if self.docs[i].conflict:
@@ -1410,6 +1797,22 @@ class App:
                     var k = (self.active + dir + len(self.docs)) % len(self.docs)
                     self.set_active(k, true)
 
+    def __read_agents(var self):
+        """Read the agents the new-terminal list offers (the default one,
+        the known ones, the configured ones)."""
+        var a = Writer()
+        a.s(self.opts.agent)
+        a.s(self.opts.agent_resume)
+        var r = self.__call("agents", a)
+        var n = r.i()
+        var rows: list[AgentRow] = []
+        for k in range(n):
+            var c = r.s()
+            var res = r.s()
+            var nm = r.s()
+            rows.append(AgentRow(c, res, nm, r.s()))
+        self.agent_rows = rows
+
     def __filter_palette(var self):
         """Fill the palette's list for its mode and query."""
         var names: list[str] = []
@@ -1424,9 +1827,9 @@ class App:
             names.append("Shell")
             values.append("shell")
             hints.append(self.opts.shell if self.opts.shell != "" else "$SHELL")
-            var ags = agent_list(self.opts.agent, self.opts.agent_resume)
+            var ags = self.agent_rows
             for k in range(len(ags)):
-                names.append("Agent: " + ags[k].label())
+                names.append("Agent: " + ags[k].label)
                 values.append(f"agent:{k}")
                 hints.append("default" if k == 0 else (ags[k].command if ags[k].name != "" else ""))
             names.append("New agent…")
@@ -1484,7 +1887,7 @@ class App:
             elif v == "add_agent":
                 self.agent_form.show()
             elif v.starts_with("agent:"):
-                var ags = agent_list(self.opts.agent, self.opts.agent_resume)
+                var ags = self.agent_rows.clone()
                 var k = v.byte_slice(6, v.byte_len()).parse_int().unwrap_or(0)
                 if k >= 0 and k < len(ags):
                     self.new_agent(t, ags[k].command, ags[k].resume, ags[k].name)
@@ -1539,32 +1942,21 @@ class App:
         if bad:
             self.say("not a path inside the project: " + typed.trim())
             return false
-        var path = self.abs_path(rel)
-        if stat(path) != "":
-            self.say(rel + " already exists")
+        var a = Writer()
+        a.s(rel)
+        a.b(folder)
+        var why = self.__call("make_path", a).s()
+        if why != "":
+            self.say(why)
             return false
+        # its directories open in the tree (the server's listing came with
+        # the answer), the new row selected
         var parts = rel.split("/")
-        var parent = "/".join(parts[0:len(parts) - 1])
-        if folder:
-            if not mkdir_p(path):
-                self.say("cannot make " + rel)
-                return false
-        else:
-            if parent != "" and not mkdir_p(self.abs_path(parent)):
-                self.say("cannot make " + parent)
-                return false
-            if not write_atomic(path, ""):
-                self.say("cannot make " + rel)
-                return false
-        # its directories open in the tree, the new row selected
         var d = ""
         var dirs = parts if folder else parts[0:len(parts) - 1]
         for k in range(len(dirs)):
             d = dirs[k] if d == "" else d + "/" + dirs[k]
             self.expanded.add(d)
-        watch_scan()
-        self.files = watch_files()
-        self.empty_dirs = watch_dirs()
         self.build_tree()
         for k in range(len(self.tree_rows)):
             if self.tree_rows[k].path == rel:
@@ -1689,57 +2081,15 @@ class App:
 
     # ---- git ------------------------------------------------------------
 
-    def git_tick(var self):
-        """Read the repository's status again when the watcher saw a change
-        (at most twice a second), or when its index or HEAD changed (a
-        commit or `git add` made in a terminal; looked at every 2
-        seconds)."""
-        var now = perf_counter()
-        if self.git.dirty and now - self.git.refreshed_at >= 0.5:
-            self.git_refresh()
-            return
-        if self.git.gdir != "" and now - self.git.checked_at >= 2.0:
-            self.git.checked_at = now
-            if self.__git_stamp() != self.git.stamp:
-                self.git_refresh()
-
-    def __git_stamp(self) -> str:
-        """The state of the repository's index and HEAD files.
-
-        returns: their stats.
-        """
-        var d = self.git.gdir
-        return stat(d + "/index") + "|" + stat(d + "/HEAD")
-
     def git_refresh(var self):
-        """Read the repository's status, and the open diffs' texts again.
-        When HEAD moved (a commit, a checkout, a pull, a reset, here or in a
-        terminal), every file becomes seen."""
-        var now = perf_counter()
-        self.git.dirty = false
-        self.git.refreshed_at = now
-        self.git.checked_at = now
-        self.git.st = read_status(self.root)
-        if self.git.st.repo and self.git.gdir == "":
-            self.git.gdir = git_dir(self.root)
-        if self.git.gdir != "":
-            self.git.stamp = self.__git_stamp()
-        if self.git.st.repo:
-            var oid = self.git.st.oid
-            if self.git_head != "" and oid != self.git_head:
-                self.reset_seen()
-                self.say("HEAD moved: every file is marked as seen")
-            self.git_head = oid
-        self.git.sync(self.changed)
-        self.git.clamp()
-        for i in range(len(self.docs)):
-            var name = self.docs[i].name
-            if name.starts_with("git:"):
-                var m = __diff_mode(name)
-                var text = self.__git_diff_text(m[1], m[0])
-                if text != self.docs[i].text():
-                    self.docs[i].set_text(text)
-                    self.docs[i].saved_version = self.docs[i].version
+        """Have the server read the repository's status now, and compute
+        the open diffs' texts again. When HEAD moved (a commit, a checkout,
+        a pull, a reset, here or in a terminal), every file becomes seen.
+        (The server reads it by itself when the watcher saw a change, and
+        when the index or HEAD changed.)"""
+        self.__call("git_refresh", Writer())
+        self.diffs_due = true
+        self.__after_git()
         self.redraw = true
 
     def git_remote(var self, kind: str):
@@ -1750,79 +2100,42 @@ class App:
         if self.git_job.busy():
             self.say("git: " + self.git_job.note)
             return
-        if not self.git.st.repo:
-            self.say("not a git repository")
-            return
-        var args: list[str] = []
-        var note = ""
-        match kind:
-            case "push":
-                var pa = push_args(self.root, self.git.st)
-                if len(pa[0]) == 0:
-                    self.say("push: " + pa[1])
-                    return
-                args = pa[0]
-                note = "pushing…" if pa[1] == "" else "pushing (" + pa[1] + ")…"
-            case "pull":
-                args = ["pull", "--ff-only"]
-                note = "pulling…"
-            case _:
-                args = ["fetch"]
-                note = "fetching…"
-        self.git_job = start_job(self.root, kind, args, note)
-        self.git.busy = note
-        self.say(note)
+        var r = self.__ask("git_remote", kind)
+        var started = r.b()
+        var msg = r.s()
+        if started:
+            self.git_job = GitJobView(kind, msg)
+            self.git.busy = msg
+        self.say(msg)
 
     def git_poll_job(var self):
-        """Take a finished push, pull or fetch: say how it went, read the
-        status again. While it runs, the status bar says so."""
-        if not self.git_job.busy():
-            return
-        match job_result(self.git_job):
-            case Some(r):
-                var kind = self.git_job.kind
-                var args = self.git_job.args.clone()
-                self.git_job = no_job()
-                self.git.busy = ""
-                self.git_refresh()
-                if r.ok():
-                    var msg = kind + "ed"
-                    match kind:
-                        case "push":
-                            var rr = ref_range(r.err)
-                            msg = "pushed" + (": " + rr if rr != "" else "")
-                            if args.contains("-u"):
-                                msg = msg + " (upstream set)"
-                        case "pull":
-                            msg = "pulled: " + last_lines(r.out + "\n" + r.err, 1)
-                        case _:
-                            msg = (
-                                "fetched"
-                                + (": " + last_lines(r.err, 1) if r.err.trim() != "" else "")
-                            )
-                    self.say(msg)
-                    return
-                var why = failure_kind(r.err + "\n" + r.out)
-                match why:
-                    case "auth":
-                        self.git_retry = args
-                        self.say(
-                            kind + ": credentials needed (" + last_lines(r.err, 1) + "): a runs it in a terminal tab",
-                        )
-                    case "rejected":
-                        self.say(
-                            "push rejected: the remote has commits this branch lacks; pull (P) first",
-                        )
-                    case "diverged":
-                        self.say(
-                            "pull: the branches diverged (no fast-forward); merge or rebase in a terminal",
-                        )
-                    case _:
-                        self.say(kind + " failed: " + last_lines(r.err + "\n" + r.out, 2))
-            case None:
-                if perf_counter() - self.message_time > 1.0:
-                    var nt = self.git_job.note.clone()
-                    self.say(nt)
+        """While a push, pull or fetch runs, the status bar says so (its
+        end comes as a notice)."""
+        if self.git_job.busy() and perf_counter() - self.message_time > 1.0:
+            var nt = self.git_job.note.clone()
+            self.say(nt)
+
+    def __job_done(var self, body: str):
+        """A push, pull or fetch ended (a notice; the server read the status
+        again and said how it went): show it; one that wanted credentials
+        can run again in a terminal tab (`a`).
+
+        body: the notice's fields: `message nretry retry*` (retry: git's
+            arguments to run again, none when it did not want
+            credentials).
+        """
+        var rd = Reader(body)
+        var msg = rd.s()
+        var n = rd.i()
+        var retry: list[str] = []
+        for k in range(n):
+            retry.append(rd.s())
+        self.git_job = GitJobView()
+        self.git.busy = ""
+        self.diffs_due = true
+        if len(retry) > 0:
+            self.git_retry = retry
+        self.say(msg)
 
     def git_retry_in_term(var self, t: var Terminal):
         """Run the push, pull or fetch that wanted credentials in a terminal
@@ -1837,9 +2150,10 @@ class App:
         var tt = TermTab("git " + self.git_retry[0], "cmd", cmd, "", self.root)
         self.git_retry = []
         var sz = self.__term_size(t)
-        tt.start(sz[0], sz[1], "")
         self.terms.append(tt)
-        self.term_active = len(self.terms) - 1
+        var k = len(self.terms) - 1
+        self.start_term(k, sz[0], sz[1], "", false)
+        self.term_active = k
         self.term_visible = true
         self.focus = "term"
 
@@ -1855,10 +2169,12 @@ class App:
             var di = self.doc_index(k)
             if di >= 0:
                 self.seen[k] = self.docs[di].text()
-            elif exists(self.abs_path(k)):
-                self.seen[k] = read_file(self.abs_path(k)).unwrap_or("").replace("\r\n", "\n")
             else:
-                self.seen.remove(k)
+                match self.__read(k):
+                    case Some(s):
+                        self.seen[k] = s.replace("\r\n", "\n")
+                    case None:
+                        self.seen.remove(k)
         self.changed = []
         for i in range(len(self.docs)):
             self.docs[i].marks_version = -1
@@ -1875,7 +2191,7 @@ class App:
                 return f.clone()
         return GitFile(path, "", "", "staged" if staged else "changes")
 
-    def __current_text(self, path: str) -> str:
+    def __current_text(var self, path: str) -> str:
         """A file's text now: its buffer's when open, else the disk's.
 
         path: the file.
@@ -1884,11 +2200,13 @@ class App:
         var di = self.doc_index(path)
         if di >= 0:
             return self.docs[di].text()
-        if exists(self.abs_path(path)):
-            return read_file(self.abs_path(path)).unwrap_or("").replace("\r\n", "\n")
-        return ""
+        match self.__read(path):
+            case Some(s):
+                return s.replace("\r\n", "\n")
+            case None:
+                return ""
 
-    def __git_diff_text(self, path: str, mode: str) -> str:
+    def __git_diff_text(var self, path: str, mode: str) -> str:
         """A file's diff as the main pane shows it: the two sides' names,
         then the unified diff.
 
@@ -1904,7 +2222,13 @@ class App:
             sides = (old, now, "last look", "now")
         else:
             var f = self.__git_file(path, mode == "index")
-            sides = diff_sides(self.root, f)
+            var a = Writer()
+            put_git_file(a, f)
+            var r = self.__call("git_sides", a)
+            var s0 = r.s()
+            var s1 = r.s()
+            var s2 = r.s()
+            sides = (s0, s1, s2, r.s())
         var nul = str(char(0))
         if sides[0].contains(nul) or sides[1].contains(nul):
             return f"{path}: binary file\n"
@@ -1957,6 +2281,7 @@ class App:
         if slot >= 0:
             self.__remember(slot)
             hl_drop(self.docs[slot].id)
+            self.__close_server_doc(slot)
             self.docs[slot] = d
             self.docs[slot].shown_at = perf_counter()
             self.active = slot
@@ -2030,23 +2355,32 @@ class App:
                 match sel:
                     case Some(f):
                         if f.section != "staged":
-                            self.__git_done(stage(self.root, f.path), "staged " + f.path)
+                            var a = Writer()
+                            a.s("stage")
+                            a.s(f.path)
+                            self.__git_done(self.__git_op(a), "staged " + f.path)
                     case None:
                         pass
             case "unstage":
                 match sel:
                     case Some(f):
                         if f.section == "staged":
-                            self.__git_done(
-                                unstage(self.root, f.path, has_head),
-                                "unstaged " + f.path,
-                            )
+                            var a = Writer()
+                            a.s("unstage")
+                            a.s(f.path)
+                            a.b(has_head)
+                            self.__git_done(self.__git_op(a), "unstaged " + f.path)
                     case None:
                         pass
             case "stage_all":
-                self.__git_done(stage_all(self.root), "staged every change")
+                var a = Writer()
+                a.s("stage_all")
+                self.__git_done(self.__git_op(a), "staged every change")
             case "unstage_all":
-                self.__git_done(unstage_all(self.root, has_head), "unstaged every change")
+                var a = Writer()
+                a.s("unstage_all")
+                a.b(has_head)
+                self.__git_done(self.__git_op(a), "unstaged every change")
             case "discard":
                 match sel:
                     case Some(f):
@@ -2066,17 +2400,22 @@ class App:
                 var idx = self.git.discardable(sec) if sec != "" else []
                 self.git.cancel_confirm()
                 if sec != "":
-                    var fs: list[GitFile] = []
+                    var a = Writer()
+                    a.s("discard_many")
+                    a.i(len(idx))
                     for i in idx:
-                        fs.append(self.git.all[i].clone())
-                    if len(fs) > 0:
+                        put_git_file(a, self.git.all[i])
+                    if len(idx) > 0:
                         self.__git_done(
-                            discard_many(self.root, fs),
-                            "discarded " + str(len(fs)) + " file" + ("s" if len(fs) > 1 else ""),
+                            self.__git_op(a),
+                            "discarded " + str(len(idx)) + " file" + ("s" if len(idx) > 1 else ""),
                         )
                 elif k >= 0 and k < len(self.git.all):
                     var f = self.git.all[k].clone()
-                    self.__git_done(discard(self.root, f), "discarded " + f.path)
+                    var a = Writer()
+                    a.s("discard")
+                    put_git_file(a, f)
+                    self.__git_done(self.__git_op(a), "discarded " + f.path)
             case "commit":
                 var msg = self.git.message.trim()
                 if self.git.st.count("staged") == 0:
@@ -2085,7 +2424,10 @@ class App:
                     self.git.editing = true
                     self.say("write the commit message, then Enter")
                 else:
-                    var r = commit(self.root, msg)
+                    var a = Writer()
+                    a.s("commit")
+                    a.s(msg)
+                    var r = self.__git_op(a)
                     if r.ok():
                         self.git.message = ""
                         self.git.editing = false
@@ -2122,13 +2464,26 @@ class App:
         self.git.confirm_sec = sec
         self.git.confirm_dirty = self.__unsaved_among(idx)
 
+    def __git_op(var self, a: Writer) -> GitResult:
+        """Run a git command the Git tab asked for, on the server (it reads
+        the status again after).
+
+        a: the action and its arguments.
+        returns: what git did.
+        """
+        var r = self.__call("git_op", a)
+        return get_git_result(r)
+
     def __git_done(var self, r: GitResult, ok_msg: str):
-        """Report a git command's outcome and read the status again.
+        """Report a git command's outcome (the server read the status
+        again; the open diffs follow).
 
         r: what git did.
         ok_msg: the message when it succeeded.
         """
-        self.git_refresh()
+        self.diffs_due = true
+        self.__after_git()
+        self.redraw = true
         if r.ok():
             self.say(ok_msg)
         else:
@@ -2168,7 +2523,11 @@ class App:
         t.border_style = Style(self.theme.muted, -1, 0)
         t.field_bg = self.theme.line
         t.field_bg_focused = self.theme.sel
-        set_term_colors(sc)
+        var a = Writer()
+        a.i(len(sc))
+        for c in sc:
+            a.i(c)
+        self.__send("colors", a)
 
     # ---- the frame ------------------------------------------------------
 
@@ -2180,8 +2539,7 @@ class App:
         self.redraw = false
         self.apply_theme(t)
         t.set_focus("patedit")
-        self.poll_files()
-        self.git_tick()
+        self.sync()
         self.git_poll_job()
         self.git.sync(self.changed)
         if self.side_tab == 1 or self.side_tab == 2:
@@ -2283,6 +2641,9 @@ class App:
         var now = perf_counter()
         if now - self.saved_at > 60.0 and self.started:
             self.save_state()
+        # what this frame typed goes now, and what it brings back shows in
+        # the next frame
+        self.sync()
         if self.redraw:
             t.request_redraw()
 
@@ -2512,15 +2873,20 @@ class App:
     # ---- the Search tab ---------------------------------------------------
 
     def search_begin(var self):
-        """Search the files the tree lists for the Search tab's query, on a
-        task of the pool (the search in progress ends)."""
+        """Have the server search the files the tree lists for the Search
+        tab's query (the search in progress ends); the results come as its
+        `search` state."""
         self.search_ran = self.search_query
         self.search_hits = []
         self.search_rows = []
         self.search_counts = {}
         self.search_sel = 0
         self.search_scroll = 0
-        self.search_gen = search_start(self.root, self.files, self.search_query)
+        self.search_gen = max(0, self.search_gen) + 1
+        var a = Writer()
+        a.i(self.search_gen)
+        a.s(self.search_query)
+        self.__send("search", a)
         var p = SearchState()
         p.gen = self.search_gen
         p.done = self.search_query == ""
@@ -2528,26 +2894,9 @@ class App:
 
     def search_tick(var self):
         """Start a search when the Search tab shows a query not searched
-        yet; take the matching lines found since the last frame."""
+        yet (its results come with the states)."""
         if self.side_tab == 3 and self.search_query != self.search_ran:
             self.search_begin()
-        if self.search_gen < 0 or self.search_prog.done:
-            return
-        var s = search_poll(self.search_gen, len(self.search_hits))
-        if s.gen != self.search_gen:
-            return
-        for k in range(len(s.hits)):
-            var h = s.hits[k].clone()
-            var at = len(self.search_hits)
-            if at == 0 or self.search_hits[at - 1].path != h.path:
-                self.search_rows.append(-1 - at)
-                self.search_counts[h.path] = 0
-            self.search_rows.append(at)
-            self.search_counts[h.path] = self.search_counts[h.path] + h.count
-            self.search_hits.append(h)
-        s.hits = []
-        self.search_prog = s
-        self.redraw = true
 
     def search_open(var self, k: int, preview: bool) -> bool:
         """Open a row's file at its match (a file's header: its first),
@@ -3130,7 +3479,7 @@ class App:
         if si >= 0:
             text = self.docs[si].text()
         else:
-            text = read_file(self.abs_path(rel)).unwrap_or("").replace("\r\n", "\n")
+            text = self.__read(rel).unwrap_or("").replace("\r\n", "\n")
         var pname = "preview:" + rel
         var d = new_doc(self.next_id, "", pname, text)
         self.next_id += 1
@@ -3330,7 +3679,7 @@ class App:
         """
         # over ssh, the socket its RemoteForward brings: the user's own machine
         var sock = open_socket()
-        if env_var("SSH_CONNECTION").unwrap_or("") != "" and stat(sock) != "":
+        if env_var("SSH_CONNECTION").unwrap_or("") != "" and exists(sock):
             var kind = "file" if target.starts_with("/") else "url"
             var err = open_send(sock, kind, target, label)
             if err == "":
@@ -3368,7 +3717,7 @@ class App:
         var parts = src.split("/")
         var dir = "/".join(parts[0:len(parts) - 1])
         var rel = target if dir == "" or target.starts_with("/") else dir + "/" + target
-        if exists(self.abs_path(rel)):
+        if self.__exists(rel):
             self.open_file(rel)
             self.focus = "main"
         else:
@@ -3502,11 +3851,27 @@ class App:
                         self.dragging = "term"
                     if e.action == "release":
                         self.dragging = ""
-                    var sel = self.terms[k].mouse(e, cr)
-                    if sel != "":
-                        self.clipboard = sel
-                        t.copy(sel)
-                        self.say("copied the selection")
+                    if self.terms[k].mouse(e, cr):
+                        var w = Writer()
+                        w.i(self.terms[k].id)
+                        var sel = self.__call("term_selection", w).s()
+                        if sel != "":
+                            self.clipboard = sel
+                            t.copy(sel)
+                            self.say("copied the selection")
+                # the screen shown is the server's for this size: a new
+                # size, or a terminal not shown before, is fetched now
+                var fresh = self.terms[k].fit(cr.w, cr.h)
+                var tid = self.terms[k].id
+                if tid != 0 and tid != self.watching:
+                    self.__drain()
+                    self.conn.input(tid, "watch", Writer())
+                    self.watching = tid
+                    fresh = true
+                if fresh or len(self.terms[k].out) > 0:
+                    self.__drain()
+                    self.conn.pump()
+                    self.__take()
                 self.terms[k].draw(t, cr, focused)
 
     def __term_keys(var self, t: var Terminal):
@@ -3531,8 +3896,7 @@ class App:
                         self.terms[k].paste(clip)
                 continue
             if self.terms[k].exit_code >= 0 and self.lookup("terminal", e.spec()) == "term_restart":
-                self.terms[k].close()
-                self.terms[k].start(self.term_rect.w, self.term_rect.h, "")
+                self.start_term(k, self.term_rect.w, self.term_rect.h, "", false)
                 continue
             self.terms[k].key(e)
         for e in t.take_events("paste"):
@@ -3656,20 +4020,11 @@ class App:
 
     # ---- the state file ---------------------------------------------------
 
-    def state_dir(self) -> str:
-        """Where the project's state is kept.
-
-        returns: the directory.
-        """
-        return state_dir_of(self.root)
-
     def save_state(var self):
-        """Write the state file: the panes, the open files and every file's
-        cursor, the terminal tabs and their histories."""
+        """Have the server write the state file: the panes, the open files
+        and every file's cursor, the terminal tabs and their histories,
+        the texts last looked at of the files changed since."""
         self.saved_at = perf_counter()
-        var dir = self.state_dir()
-        if not mkdir_p(dir):
-            return
         for i in range(len(self.docs)):
             self.__remember(i)
         var docs: list[Json] = []
@@ -3703,12 +4058,17 @@ class App:
             var p = self.positions[k]
             pos.append((k, jarr([jint(p[0]), jint(p[1]), jint(p[2]), jint(p[3])])))
         var terms: list[Json] = []
+        var logs = Writer()
+        var nlogs = 0
         for i in range(len(self.terms)):
             if self.terms[i].kind == "cmd":
                 # a one-off command (a push rerun for its credentials)
                 continue
             var log = f"term-{i}.log"
-            write_file(dir + "/" + log, self.terms[i].history())
+            # the server writes the terminal's history there
+            logs.i(self.terms[i].id)
+            logs.s(log)
+            nlogs += 1
             terms.append(
                 obj(
                     [
@@ -3725,11 +4085,15 @@ class App:
             exp.append(jstr(e))
         # the files changed since last looked at, with the text looked at
         var chg: list[Json] = []
+        var seen = Writer()
+        var nseen = 0
         for k in range(len(self.changed)):
             var rel = self.changed[k]
             if self.seen.contains(rel):
                 var f = f"seen-{k}.txt"
-                write_file(dir + "/" + f, self.seen[rel])
+                seen.s(f)
+                seen.s(self.seen[rel])
+                nseen += 1
                 chg.append(obj([("path", jstr(rel)), ("seen", jstr(f))]))
         var pairs: list[(str, Json)] = []
         pairs.append(("version", jint(1)))
@@ -3769,16 +4133,22 @@ class App:
         pairs.append(("terms", jarr(terms)))
         pairs.append(("term_active", jint(self.term_active)))
         var st = obj(pairs)
-        write_atomic(dir + "/state.json", dump(st) + "\n")
+        var a = Writer()
+        a.s(dump(st) + "\n")
+        a.i(nlogs)
+        a.raw(logs.text())
+        a.i(nseen)
+        a.raw(seen.text())
+        self.__call("save_state", a)
 
     def load_theme(var self):
         """Read only the project's chosen theme from the state file (a
         fresh start keeps it)."""
-        var path = self.state_dir() + "/state.json"
-        if not exists(path):
+        var text = self.__call("load_state", Writer()).s()
+        if text == "":
             return
         try:
-            var st = parse(read_file(path).unwrap_or(""))
+            var st = parse(text)
             var tn = jstr_or(jfield(st, "theme"), "")
             if tn != "":
                 self.set_theme(tn, true)
@@ -3789,15 +4159,13 @@ class App:
         """Read the state file back: panes, files, cursors, terminal tabs
         (their programs not started).
 
-        returns: each terminal tab's saved history.
+        returns: each terminal tab's saved history (its file in the state
+            directory, which `start_terms` has the server show first).
         throws ValueError: the state file is not JSON.
         """
         var out: list[str] = []
-        var dir = self.state_dir()
-        var path = dir + "/state.json"
-        if not exists(path):
-            return out
-        var text = read_file(path).unwrap_or("")
+        var r = self.__call("load_state", Writer())
+        var text = r.s()
         if text == "":
             return out
         var st = parse(text)
@@ -3833,25 +4201,23 @@ class App:
         self.git_head = jstr_or(jfield(st, "git_head"), "")
         for e in jitems(jfield(st, "nowrap")):
             self.nowrap.add(jstr_or(e, ""))
-        for c in jitems(jfield(st, "changed")):
-            var rel = jstr_or(jfield(c, "path"), "")
-            var f = dir + "/" + jstr_or(jfield(c, "seen"), "")
-            if rel != "" and exists(f) and exists(self.abs_path(rel)):
-                var old = read_file(f).unwrap_or("")
-                var now = read_file(self.abs_path(rel)).unwrap_or("").replace("\r\n", "\n")
-                if old != now:
-                    self.seen[rel] = old
-                    self.changed.append(rel)
+        # the files still changed since the text looked at (the server
+        # compared them with the disk)
+        var nc = r.i()
+        for k in range(nc):
+            var rel = r.s()
+            self.seen[rel] = r.s()
+            self.changed.append(rel)
         self.tree_dirty = true
         for d in jitems(jfield(st, "docs")):
             var rel = jstr_or(jfield(d, "path"), "")
             if rel.starts_with("preview:"):
                 # a Markdown preview: again, after the tabs restored so far
                 var src = rel.byte_slice(8, rel.byte_len())
-                if exists(self.abs_path(src)) and self.doc_index(rel) < 0:
+                if self.doc_index(rel) < 0 and self.__exists(src):
                     var pi = self.add_preview(src, len(self.docs))
                     self.docs[pi].pinned = jbool_or(jfield(d, "pinned"), false)
-            elif rel != "" and exists(self.abs_path(rel)):
+            elif rel != "" and self.__exists(rel):
                 var oi = self.open_file(rel, jbool_or(jfield(d, "preview"), false), false)
                 if oi >= 0:
                     self.docs[oi].pinned = jbool_or(jfield(d, "pinned"), false)
@@ -3872,25 +4238,9 @@ class App:
                 if tt.kind == "agent":
                     tt.shell = self.opts.agent_shell
                 self.terms.append(tt)
-                var log = jstr_or(jfield(tj, "history"), "")
-                var hist = ""
-                if log != "" and exists(dir + "/" + log):
-                    hist = read_file(dir + "/" + log).unwrap_or("")
-                out.append(hist)
+                out.append(jstr_or(jfield(tj, "history"), ""))
             self.term_active = jint_or(jfield(st, "term_active"), 0)
         return out
-
-def state_dir_of(root: str) -> str:
-    """Where a project's state is kept:
-    `$XDG_STATE_HOME/patedit/<project, its slashes as %>`
-    (`~/.local/state/...` by default).
-
-    root: the project's absolute path.
-    returns: the directory.
-    """
-    var home = env_var("HOME").unwrap_or("/tmp")
-    var base = env_var("XDG_STATE_HOME").unwrap_or(home + "/.local/state")
-    return base + "/patedit/" + root.replace("/", "%")
 
 def pane_cells(frac: float, room: int, least: int, other: int) -> int:
     """A pane's size in cells: its fraction of the room it shares with
@@ -4059,13 +4409,23 @@ def doc_command(d: var Doc, cmd: str, page: int, ro: bool, comment: str):
                     pass
 
 def new_app(root: str, opts: own Options) -> App:
-    """The editor for a project.
+    """The editor for a project, its server in this process.
 
     root: the project's directory (absolute).
     opts: the options.
     returns: the editor (call `restore` or `default_terms`, then frames).
     """
-    var a = App(root, opts)
+    return new_app_on(root, opts, local_link(root))
+
+def new_app_on(root: str, opts: own Options, link: own Link) -> App:
+    """The editor for a project, joined to its server by a link.
+
+    root: the project's directory (absolute).
+    opts: the options.
+    link: the link to the server.
+    returns: the editor (call `restore` or `default_terms`, then frames).
+    """
+    var a = App(root, opts, Conn(link))
     a.table = bindings()
     a.theme = default_theme(root)
     a.lexers["diff"] = lexer_for("diff")
@@ -4074,8 +4434,8 @@ def new_app(root: str, opts: own Options) -> App:
     a.lexers["pat"] = lexer_for("pat")
     a.lexers["python"] = lexer_for("python")
     a.lexers["rust"] = lexer_for("rust")
-    a.files = watch_files()
-    a.empty_dirs = watch_dirs()
+    # the first exchange brings the tree
+    a.sync()
     a.saved_at = perf_counter()
     return a
 

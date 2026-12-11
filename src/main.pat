@@ -24,9 +24,7 @@ from std.args import argv
 from std.process import env_var
 from patty.term import open_terminal, TermError
 from app import App, Options, new_app, open_socket
-from native import set_wake_fd
-from watcher import watch_start, watch_stop
-from search import search_stop
+from server import serve_start, serve_wake, serve_stop
 from opener import open_serve
 from std.fs import realpath, getcwd
 
@@ -91,7 +89,9 @@ def main() -> int throws TermError:
     if root == "":
         print("patedit: no such directory: " + dir)
         return 2
-    watch_start(root, 1000)
+    # the server's side runs in this process: its watcher, then the editor
+    # joined to it by the protocol in memory
+    serve_start(root)
     var app = new_app(root, opts)
     var histories: list[str] = []
     var restored = false
@@ -112,7 +112,7 @@ def main() -> int throws TermError:
     t.tab_focus = false
     t.wait_ms = 5000
     t.set_title("patedit " + root)
-    set_wake_fd(t.wake_fd())
+    serve_wake(t.wake_fd())
     app.start_terms(t, histories, restored)
     while t.frame():
         app.frame(t)
@@ -120,6 +120,5 @@ def main() -> int throws TermError:
             break
     app.save_state()
     app.close_terms()
-    search_stop()
-    watch_stop()
+    serve_stop()
     return 0
