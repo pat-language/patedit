@@ -14,6 +14,7 @@ matching lines stop at `HITS_MAX`.
 from std.fs import read_file, file_size
 from native import wake
 from matcher import Matcher, matcher
+from proto import Hit, SearchState
 
 # files larger than this are not searched (the watcher keeps baselines up
 # to the same size)
@@ -30,49 +31,6 @@ WAKE_S = 0.03
 
 # and at least this often while none do (the progress shown)
 PROGRESS_S = 0.25
-
-@clone
-class Hit:
-    """A line holding matches.
-
-    path: the file's relative path.
-    line: the line's index, from 0.
-    text: the line (its tabs made spaces, cut at `LINE_MAX` bytes).
-    spans: each match's start and end offsets in `text` (those past the
-        cut left out).
-    count: how many matches the line holds (all of them).
-    """
-    path: str
-    line: int
-    text: str
-    spans: list[(int, int)]
-    count: int
-
-@clone
-class SearchState:
-    """A search's progress, shared by its task and the editor.
-
-    gen: the search's generation (a newer search replaces it).
-    query: its query.
-    hits: the matching lines found so far, file after file.
-    files: how many files the search covers.
-    searched: how many it has read so far.
-    skipped: how many it left out (binary, too large, unreadable).
-    matches: how many matches the hits hold.
-    done: whether it ended (every file read, or the cap reached).
-    capped: whether it stopped at `HITS_MAX` lines.
-    seconds: how long it took (when done).
-    """
-    gen: int = 0
-    query: str = ""
-    hits: list[Hit] = []
-    files: int = 0
-    searched: int = 0
-    skipped: int = 0
-    matches: int = 0
-    done: bool = true
-    capped: bool = false
-    seconds: float = 0.0
 
 var __state: Arc[Mutex[SearchState]] = Arc(Mutex(SearchState()))
 var __gen = Atomic(0)

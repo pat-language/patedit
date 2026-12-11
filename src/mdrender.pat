@@ -14,7 +14,7 @@ from patty.style import Style, BOLD, ITALIC, UNDERLINE, STRIKE
 from patty.width import graphemes, grapheme_width, text_width
 from theme import Theme
 from highlight import Lexer, lexer_for, parse_spans
-from native import hl_parse, hl_lines, hl_drop
+from treesit import hl_parse, hl_lines, hl_drop
 
 @clone
 class Seg:

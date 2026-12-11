@@ -5,7 +5,7 @@ reports, the key encodings."""
 from patty.term import headless
 from patty.input import Event, Parser, key_event, SHIFT, ALT, CTRL
 from patedit.termtab import encode_key, encode_mouse
-from patedit.native import (
+from patedit.proto import (
     MODE_APP_CURSOR,
     MODE_SGR_MOUSE,
     MODE_MOUSE_CLICK,

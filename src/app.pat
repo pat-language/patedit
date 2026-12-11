@@ -43,8 +43,6 @@ from git import (
     failure_kind,
     last_lines,
     ref_range,
-    GitFile,
-    GitResult,
     read_status,
     git_dir,
     diff_sides,
@@ -57,17 +55,19 @@ from git import (
     commit,
 )
 from gitpanel import GitPanel
+from proto import GitFile, GitResult, Hit, SearchState
 from help import Help
 from mdrender import MdRow, Seg, render, render_table
 from agents import Agent, agent_list, agents_file, add_agent, session_commands, new_uuid, first_word
 from agentform import AgentForm
 from diff import diff_lines, unified, Hunk
-from native import hl_drop, set_term_colors, term_syncing
+from native import set_term_colors, term_syncing
+from treesit import hl_drop
 from watcher import watch_events, watch_files, watch_dirs, watch_baseline, watch_scan
 from opener import open_send
 from files import stat, mkdir_p, write_atomic, is_binary
 from matcher import Matcher, matcher
-from search import Hit, SearchState, search_start, search_poll
+from search import search_start, search_poll
 from std.json import Json
 from json import (
     parse,

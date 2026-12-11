@@ -1,34 +1,15 @@
 """patedit.native: the embedded terminals (patty's emulator over std.pty:
 a pool task reads each program's output, the loop feeds it to the
-emulator when it next looks at the terminal), the wake descriptor, and
-the highlighting's C functions (native/hl.c over tree-sitter)."""
+emulator when it next looks at the terminal) and the wake descriptor:
+the server's side (the highlighting's C functions are treesit.pat's, the
+client's)."""
 
 from std.pty import start_pty, Pty
 from std.process import env_var, unset_env
 from patty.vt import Vt, new_vt
 
 extern "C":
-    fn pe_hl_parse(doc: int, lang: str, src: str) -> int
-    fn pe_hl_drop(doc: int)
-    fn pe_hl_lines(doc: int, first: int, last: int) -> str
     fn __c_write(fd: int32, buf: ptr[uint8], n: int) -> int
-
-# the terminal modes (the emulator's bits, alacritty's)
-MODE_SHOW_CURSOR = 1
-MODE_APP_CURSOR = 2
-MODE_APP_KEYPAD = 4
-MODE_MOUSE_CLICK = 8
-MODE_BRACKETED_PASTE = 16
-MODE_SGR_MOUSE = 32
-MODE_MOUSE_MOTION = 64
-MODE_FOCUS = 2048
-MODE_ALT_SCREEN = 4096
-MODE_MOUSE_DRAG = 8192
-MODE_UTF8_MOUSE = 16384
-MODE_ALT_SCROLL = 32768
-MODE_KITTY_DISAMBIGUATE = 262144
-MODE_KITTY_ALL_KEYS = 2097152
-MODE_MOUSE_ANY = 8 | 64 | 8192
 
 # the lines of history a terminal keeps
 HISTORY = 20000
@@ -479,38 +460,3 @@ def term_close(id: int):
     if __terms[i].status < 0 and __terms[i].done.load() == 0:
         __terms[i].pty.hangup()
     __terms.pop(i)
-
-def hl_parse(doc: int, lang: str, src: str) -> bool:
-    """Parse a document for highlighting.
-
-    doc: the document's id.
-    lang: "rust" or "python".
-    src: its text.
-    returns: whether the language has a parser.
-    """
-    var r = 0
-    unsafe:
-        r = pe_hl_parse(doc, lang, src)
-    return r == 1
-
-def hl_drop(doc: int):
-    """Drop a document's parse.
-
-    doc: the document's id.
-    """
-    unsafe:
-        pe_hl_drop(doc)
-
-def hl_lines(doc: int, first: int, last: int) -> list[str]:
-    """The highlight spans of some lines.
-
-    doc: the document's id.
-    first: the first line.
-    last: the line after the last.
-    returns: a text per line: spans `start,end,class` separated by
-    spaces.
-    """
-    var s = ""
-    unsafe:
-        s = pe_hl_lines(doc, first, last)
-    return s.split("\n")

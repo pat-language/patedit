@@ -10,7 +10,7 @@ from doc import Doc, Pos, col_to_x, x_to_col
 from wrap import TAB, breaks, indent_width, row_of, row_x, row_col
 from highlight import Lexer, parse_spans
 from theme import Theme
-from native import hl_lines, hl_parse
+from treesit import hl_lines, hl_parse
 from diff import diff_lines, line_marks
 from matcher import matcher
 

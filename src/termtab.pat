@@ -29,6 +29,8 @@ from native import (
     term_history,
     term_title,
     term_clipboard,
+)
+from proto import (
     MODE_APP_CURSOR,
     MODE_BRACKETED_PASTE,
     MODE_SGR_MOUSE,

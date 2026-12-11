@@ -17,7 +17,7 @@ from patty.layout import Rect
 from patty.input import Event, CTRL, ALT, SUPER
 from patty.width import truncate, text_width
 from theme import Theme
-from git import GitStatus, GitFile
+from proto import GitStatus, GitFile
 from keys import lookup
 
 private TITLES = [
