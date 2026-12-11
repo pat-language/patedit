@@ -177,6 +177,7 @@ directory (default: the current one) is the project.
 | `--fresh` | ignore the saved state (the chosen theme stays) |
 | `--no-agent` | on a fresh start, a shell tab only |
 | `--open-server` | no editor: on your own machine, open the files patedit sends from an ssh server (see [Remote files](#remote-files)) |
+| `--server-binary PATH` | the server binary `patedit host:dir` copies to a host (development; or `$PATEDIT_SERVER_BINARY`); by default the one carried beside the client (see [Remote projects](#remote-projects)) |
 
 Requirements: pat at the commit `pat.toml` pins (it compiles the
 highlighting's C; patedit has no Rust), macOS or Linux.
@@ -189,16 +190,19 @@ against their SHA-256) into `native/vendor/`, which git leaves out.
 Each GitHub release carries the binaries: macOS ARM64
 (`patedit-<version>-aarch64-apple-darwin.tar.gz`) and Linux x86-64
 (`patedit-<version>-x86_64-unknown-linux-gnu.tar.gz`, glibc 2.31 or
-later: Debian 11, Ubuntu 20.04 and newer), with `SHA256SUMS`. Unpack one and put `patedit` on your PATH:
+later: Debian 11, Ubuntu 20.04 and newer), with `SHA256SUMS`. Each
+archive also carries `servers/`, the server binaries `patedit host:dir`
+copies to a host. Unpack one, keep its directory, and link its
+`patedit` on your PATH:
 
 ```
-tar xzvf patedit-<version>-aarch64-apple-darwin.tar.gz
-cp patedit-<version>-aarch64-apple-darwin/patedit /usr/local/bin/
+tar xzvf patedit-<version>-aarch64-apple-darwin.tar.gz -C ~/opt
+ln -sf ~/opt/patedit-<version>-aarch64-apple-darwin/patedit /usr/local/bin/patedit
 ```
 
 On macOS, a binary downloaded with a browser is quarantined, and
 patedit is not signed: if macOS refuses to run it, clear the flag once
-with `xattr -d com.apple.quarantine /usr/local/bin/patedit`.
+with `xattr -dr com.apple.quarantine ~/opt/patedit-<version>-aarch64-apple-darwin`.
 
 If instead the shell reports `Killed: 9` the instant patedit starts
 (even on `--help`), that is not a broken build: an endpoint-protection
@@ -213,7 +217,8 @@ scan to finish and run it once more, or add an exclusion for patedit.
 `main` is clean and pushed, fetches the C sources (`tools/vendor.sh`),
 runs the tests, builds the macOS binary and
 cross-compiles the Linux one (`pat build --target x86_64-linux`: pat's
-sysroot from `tools/sysroot.sh`), packages both into `dist/`, tags
+sysroot from `tools/sysroot.sh`; Linux aarch64 too when its sysroot is
+there), packages them into `dist/` with the server binaries, tags
 `v<version>` and creates the release with `gh`. `--dry-run` stops
 after `dist/`.
 
@@ -798,6 +803,58 @@ own duration, so the watcher takes at most a fifth of a core. When a file change
   until the next look. The text of a file never opened is its text when
   patedit started (the watcher keeps it, for files up to 2 MB).
 
+## Remote projects
+
+```
+patedit lab:~/devel/x        # a directory on lab, through ssh alias `lab`
+patedit lab:                 # the projects on lab, to choose from
+```
+
+The editor runs on your machine and draws there; the project's server
+runs on the host and holds the files, the terminals, the agents, git and
+the search. A host is reached when `ssh lab` works: nothing is installed
+or configured there by hand, and nothing is written outside
+`~/.cache/patedit/`.
+
+- **Deployment.** At each connection the client asks the host its system
+  (`uname -sm`) and the checksum of the server binary in
+  `~/.cache/patedit/<version>/`. When the binary is missing, or another
+  build, the client copies it through ssh; the host checks its SHA-256
+  against the client's before making it executable. The client carries
+  the server binaries of its own version in `servers/` beside it (the
+  release archives hold them: Linux x86-64, macOS ARM64); a client sends
+  itself to a host of its own system. For development,
+  `--server-binary` names a freshly cross-compiled one (`pat build
+  --release --target x86_64-linux`).
+- **The session outlives the connection.** The first connection starts
+  `patedit --serve <dir>` on the host, detached; it listens on
+  `~/.cache/patedit/run/<key>.sock` (`<key>`: 16 hex digits of the
+  SHA-256 of the project's path). Each connection runs `ssh lab
+  patedit --attach <dir>`, which joins ssh to that socket. Closing the
+  client, a dropped connection or the machine going to sleep only
+  detach it: the terminals and agents go on, with no time limit.
+  `patedit lab:dir` joins the session again: its terminals as they are,
+  its open files, the unsaved edits. **Alt+Q** (or the Quit command)
+  ends the session, after the usual question about unsaved files.
+- **One client at a time.** A new attach takes the session over; the
+  previous client says it was detached and exits.
+- **Reconnection.** The client sends a heartbeat every second and takes
+  a connection silent for 3 s (or closed) as dropped. It then shows a
+  thin "reconnecting" bar in place of the status bar, keeps the screen,
+  and keeps taking typing in the files (sent once connected). Terminal
+  input is held up to 16 KB and refused past that with a message. It
+  tries again at once, then after a delay doubling from 0.5 s to 5 s at
+  most; after the machine slept (a jump of the clock), at once. On
+  reconnection the session goes on where it was: what was not
+  acknowledged is sent again, nothing is drawn anew.
+- **`patedit lab:`** lists the host's projects: those whose server runs,
+  then those opened before (their state file kept), most recent first.
+  Typing narrows the list, Up and Down move, Enter opens one.
+
+The client's ssh runs with `-T -e none`; after the first connection it
+adds `BatchMode=yes` (no one can answer a password prompt while the
+editor draws): use keys, or a `ControlMaster`.
+
 ## Remote files
 
 When patedit runs on a server you reached by ssh, a binary file opened
@@ -956,7 +1013,7 @@ shows its saved history above the new session, under a
 cd tests && pat test
 ```
 
-110 headless tests (patty's headless terminal: injected keys, mouse and
+124 headless tests (patty's headless terminal: injected keys, mouse and
 pastes, text snapshots of the screen and cell styles): find and replace
 (Enter, Alt+Enter and the All button, each one undo step, the case
 rule, Tab between the fields); the Search tab (the files the tree lists,
@@ -997,7 +1054,14 @@ letters and arrows reach `od -c`), SGR mouse reports, OSC 52 from the program, t
 encodings; state save and restore with a terminal history; the palette,
 find and go-to-line; highlighting; a 10 MB file opening, scrolling and
 taking an edit; two fuzz runs of random keys, clicks, drags and wheel
-turns (the editor, the whole app), undo bringing the text back.
+turns (the editor, the whole app), undo bringing the text back; the
+protocol through a link that drops, repeats, delays and reorders frames;
+remote projects without a network: the stream transport through pipes
+(lossy, cut and mended, terminal input held then refused), `--serve` and
+`--attach` on a socket in a temporary directory (a client leaving, a new
+one joining the terminals and the unsaved edit, a takeover, quit ending
+the server), the project list. `test_remote.pat` runs `pat build` for
+the binary it attaches through.
 
 Verified by hand in a real pty under tmux 3.8 (the screens above): the
 agent tab running `claude` (its trust prompt answered with forwarded
@@ -1045,6 +1109,12 @@ On an M-series Mac it walks /opt/homebrew (3 350 files, a 233-line
 | `src/files.pat` | a path's state, the binary test, atomic saves (keeping the mode), over `std.fs` |
 | `src/opener.pat` | the remote-open channel: `--open-server` and what patedit sends it, over a Unix socket |
 | `src/watcher.pat`, `src/ignore.pat` | the project scan every second on a pool task (files, empty folders, changes, first-seen texts); git's ignore rules |
+| `src/proto.pat`, `src/sync.pat` | the protocol's frames and fields; each end's numbered stream and states (sync.pat) |
+| `src/server.pat`, `src/client.pat` | the server's side (files, terminals, git, search, the state file) and the client's end of the connection |
+| `src/transport.pat`, `src/stream.pat` | what carries the frames: the server in the process (local use), or a stream over ssh with its reconnection (stream.pat: descriptors, the hello, the heartbeat) |
+| `src/serve.pat` | `--serve`, `--attach` and `--list`: a project's server in a process of its own, on a Unix socket |
+| `src/remote.pat` | `host:dir` on the client: deployment, the connection's command, the project list |
+| `native/io.c` | the descriptors, sockets and processes stream.pat uses |
 | `src/native.pat` | the terminals: a `patty.vt` emulator and a `std.pty` pty per tab, a pool task reading each program's output for the loop; the wake descriptor |
 | `native/hl.c`, `native/vendor/` | the highlighting in C over tree-sitter (its sources fetched by `tools/vendor.sh`) |
 
