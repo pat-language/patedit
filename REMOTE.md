@@ -1,6 +1,6 @@
 # Remote patedit: one program on each end
 
-A design for review; no code is written yet.
+The design of remote patedit. Stages 1 and 2 are built.
 
 ## What it replaces
 
@@ -45,16 +45,21 @@ host.
 
 ## Deployment
 
-At each connection the client runs
-`ssh <host> 'uname -sm; ls ~/.cache/patedit/<version>/patedit'`.
+At each connection the client runs `ssh <host>` with `uname -sm` and the
+`patedit.sha256` kept beside `~/.cache/patedit/<version>/patedit`.
 
-- **Missing binary:** the client copies the archive for that system
-  (Linux x86-64 or aarch64, glibc 2.31 and later; macOS arm64) into
-  `~/.cache/patedit/<version>/` through the same ssh. It then checks the
-  archive's sha256 against the one the client was built with.
+- **Missing or different binary:** the client pipes the server binary for
+  that system through the same ssh. The host checks its SHA-256 against the
+  client's before putting it in place and writing `patedit.sha256`. A
+  development build of the same version is replaced the same way.
 - **The client carries the server binaries** of its own version, so the two
-  sides always match. Older versions in the cache are removed once no server
-  of theirs runs.
+  sides always match. A release archive holds `servers/patedit-<system>`
+  (`arm64-darwin`, `x86_64-linux`) and `servers/SHA256SUMS`; a client on the
+  host's own system sends itself. `--server-binary PATH` (or
+  `$PATEDIT_SERVER_BINARY`) points at another build, for development.
+- **Linux aarch64** needs an aarch64 sysroot for pat's cross compilation,
+  which is not set up yet.
+- Older versions in the cache are not removed yet.
 - **Nothing needs root**, and nothing is written outside
   `~/.cache/patedit/`.
 
@@ -136,7 +141,9 @@ numbers and are acknowledged by number.
 
 - **The server outlives the connection.**
   - The first connection starts `patedit --serve <dir>` detached. It listens
-    on `~/.cache/patedit/run/<project>.sock`.
+    on `~/.cache/patedit/run/<key>.sock`, where the key is 16 hex digits of
+    the SHA-256 of the canonical path. The `.dir`, `.pid` and `.log` files
+    sit beside it. The directory is 0700 and the socket 0600.
   - Each connection runs `patedit --attach <dir>` through ssh, which joins
     ssh's stdin and stdout to that socket.
   - The server runs until the session is quit: Alt+Q, or the Quit command.
@@ -146,18 +153,34 @@ numbers and are acknowledged by number.
     dropped connection, the machine going to sleep. The server, its
     terminals and its agents go on with no time limit.
 - **One client at a time.** A new attach takes over and the previous client
-  is told it was detached, as with `tmux attach -d`.
+  is told it was detached (frame `D`), as with `tmux attach -d`.
+  - The new client gets fresh streams and whole states.
+  - Unsaved working copies stay on the server and come back when the file
+    is reopened.
+  - Panes come from the state file.
+- **Hello.** Each connection opens with `H`, carrying the client's token. The
+  reply carries the server's token, the root and whether the session was
+  resumed. An empty `A` is the heartbeat. The server drops a client silent
+  for 3 s.
 - **Reconnection:**
   - The client notices a silent connection: no message for 3 s while one was
     expected, and a heartbeat every second otherwise.
   - It shows a thin "reconnecting" bar, keeps the screen as it was and keeps
     accepting typing in the documents.
-  - It retries with a growing delay, capped at 5 s, and after a wake from
-    sleep or a network change it retries at once.
+  - It retries after 0.5, 1, 2 and 4 s, then every 5 s.
+  - A wake from sleep, seen as a gap of more than 5 s on the clock, makes it
+    retry at once. A network change is not detected.
+  - ssh runs with `-T -e none`, and with `BatchMode=yes` after the first
+    connection.
+  - Alt+Q waits for the connection.
+  - Measured over a home link with an 8 ms ping:
+    - a killed ssh resumes in 0.3 s;
+    - a stalled one shows the bar at 3.0 s and resumes at 3.3 s;
+    - keystroke to echo in a remote shell takes 16 to 19 ms.
 - **Typing during a drop.**
   - Document edits apply locally and are sent on reconnection.
-  - Terminal input is held and sent in order, up to a bound. Beyond the bound
-    it is refused with a message rather than dropped silently.
+  - Terminal input is held and sent in order, up to 16 KB. Beyond that it is
+    refused with a message rather than dropped silently.
 
 ## Clipboard and images
 
@@ -232,7 +255,15 @@ Each stage ends with something to check.
      drawing within 4% of before.
 2. **Remote over ssh.**
    - `--serve`, `--attach` and `patedit host:dir` with deployment.
-   - Check: a project opened on two Linux servers from the Mac, the network
+   - Done, checked on one Linux server from the Mac:
+     - deployed once;
+     - a file edited and saved;
+     - a killed and a stalled ssh resumed with terminal output and unsaved
+       edits kept;
+     - a client closed and reattached with its terminal still running;
+     - Alt+Q leaving no process.
+     - 125 tests; local typing within 4% of before.
+   - The original check: a project opened on two Linux servers from the Mac, the network
      cut for 30 s, and work resumed with terminal output and unsaved edits
      intact.
 3. **Clipboard, images, opening locally.**
