@@ -27,6 +27,8 @@ class TermEntry:
     status: the program's exit status once seen (-1 while it runs).
     cols: the width.
     rows: the height.
+    gen: bumped by every change the screen may show (output fed, a
+        resize, a scroll, a selection, a synchronized update applied).
     """
     id: int
     vt: Vt
@@ -36,6 +38,7 @@ class TermEntry:
     status: int = -1
     cols: int = 80
     rows: int = 24
+    gen: int = 0
 
 var __terms: list[TermEntry] = []
 var __next_id = Atomic(1)
@@ -150,7 +153,11 @@ def __service(i: int):
             g.clear()
     if len(data) > 0:
         __terms[i].vt.feed(data)
+        __terms[i].gen += 1
+    var held = __terms[i].vt.syncing()
     __terms[i].vt.tick()
+    if held != __terms[i].vt.syncing():
+        __terms[i].gen += 1
     var r = __terms[i].vt.take_replies()
     if r != "":
         try:
@@ -166,6 +173,7 @@ def __service(i: int):
             g.clear()
         if len(rest) > 0:
             __terms[i].vt.feed(rest)
+        __terms[i].gen += 1
         match __terms[i].pty.poll():
             case Some(st):
                 __terms[i].status = st
@@ -274,6 +282,7 @@ def term_feed(id: int, s: str):
     var i = __find(id)
     if i >= 0:
         __terms[i].vt.feed_text(s)
+        __terms[i].gen += 1
 
 def term_resize(id: int, cols: int, rows: int):
     """Resize a terminal.
@@ -294,6 +303,7 @@ def term_resize(id: int, cols: int, rows: int):
     __terms[i].rows = r
     __terms[i].vt.resize(c, r)
     __terms[i].pty.resize(c, r)
+    __terms[i].gen += 1
 
 def term_size(id: int) -> int:
     """A terminal's size.
@@ -317,6 +327,19 @@ def term_render(id: int) -> str:
         return ""
     __service(i)
     return __terms[i].vt.render()
+
+def term_gen(id: int) -> int:
+    """A terminal's change counter, its program's output fed first: the
+    screen is drawn again only when it moved.
+
+    id: the terminal.
+    returns: the counter (-1 for no such terminal).
+    """
+    var i = __find(id)
+    if i < 0:
+        return -1
+    __service(i)
+    return __terms[i].gen
 
 def term_cursor(id: int) -> int:
     """A terminal's cursor.
@@ -352,6 +375,7 @@ def term_scroll(id: int, delta: int, bottom: bool = false) -> int:
     var i = __find(id)
     if i < 0:
         return 0
+    __terms[i].gen += 1
     return __terms[i].vt.scroll(delta, bottom)
 
 def term_history_size(id: int) -> int:
@@ -377,6 +401,7 @@ def term_select(id: int, action: int, col: int, row: int):
     var i = __find(id)
     if i >= 0:
         __terms[i].vt.select(action, col, row)
+        __terms[i].gen += 1
 
 def term_selection(id: int) -> str:
     """A terminal's selected text.
