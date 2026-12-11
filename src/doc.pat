@@ -159,7 +159,12 @@ def __is_word(c: str) -> bool:
     if c == "":
         return false
     var ch = c[0]
-    return (ch >= 'a' and ch <= 'z') or (ch >= 'A' and ch <= 'Z') or (ch >= '0' and ch <= '9') or ch == '_'
+    return (
+        (ch >= 'a' and ch <= 'z')
+        or (ch >= 'A' and ch <= 'Z')
+        or (ch >= '0' and ch <= '9')
+        or ch == '_'
+    )
 
 def leading_ws(s: str) -> str:
     """A line's indentation.
@@ -214,12 +219,12 @@ class Doc:
     lex_version: the version the states belong to.
     marks: a change mark per line (since the user last looked).
     marks_version: the version the marks belong to (-1: to compute).
-    shown_at: when it last became the shown tab.
     wrap: whether long lines wrap at the pane's width (soft wrap).
     wrap_w: the text's width when last drawn (the rows' width; 0 before).
     after: whether the cursor, at the start of a wrapped row, shows at the
     end of the row before (after End).
     scroll_sub: the first screen row of the first line shown.
+    shown_at: when it last became the shown tab.
     """
     id: int
     path: str
@@ -386,7 +391,13 @@ class Doc:
         returns: where the new text ends.
         """
         var now = perf_counter()
-        var join = (kind == "type" or kind == "delete") and kind == self.last_kind and now - self.last_time < 1.5 and len(self.undos) > 0 and not self.has_sel()
+        var join = (
+            (kind == "type" or kind == "delete")
+            and kind == self.last_kind
+            and now - self.last_time < 1.5
+            and len(self.undos) > 0
+            and not self.has_sel()
+        )
         if join and kind == "type" and text.contains("\n"):
             join = false
         if not join:
@@ -560,7 +571,12 @@ class Doc:
         var s = self.line(r[0].line)
         var ind = leading_ws(s)
         var before = s.byte_slice(0, r[0].col).trim()
-        var opens = before.ends_with(":") or before.ends_with("{") or before.ends_with("(") or before.ends_with("[")
+        var opens = (
+            before.ends_with(":")
+            or before.ends_with("{")
+            or before.ends_with("(")
+            or before.ends_with("[")
+        )
         if opens and not md:
             ind = ind + self.indent_unit()
         if r[0].col <= leading_ws(s).byte_len():
@@ -622,13 +638,20 @@ class Doc:
             next = marker
         elif rest.starts_with(">"):
             var k = 0
-            while k < rest.byte_len() and (rest.byte_slice(k, k + 1) == ">" or rest.byte_slice(k, k + 1) == " "):
+            while (
+                k < rest.byte_len()
+                and (rest.byte_slice(k, k + 1) == ">" or rest.byte_slice(k, k + 1) == " ")
+            ):
                 k += 1
             marker = rest.byte_slice(0, k)
             next = marker
         else:
             var k = 0
-            while k < rest.byte_len() and k < 9 and "0123456789".contains(rest.byte_slice(k, k + 1)):
+            while (
+                k < rest.byte_len()
+                and k < 9
+                and "0123456789".contains(rest.byte_slice(k, k + 1))
+            ):
                 k += 1
             if k == 0 or k + 2 > rest.byte_len():
                 return false

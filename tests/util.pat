@@ -11,7 +11,11 @@ from patedit.files import mkdir_p
 from std.fs import realpath
 
 def __random_name(prefix: str) -> str:
-    """A prefix and ten random hex digits."""
+    """A prefix and ten random hex digits.
+
+    prefix: TODO
+    returns: TODO
+    """
     var rb = random_bytes(5)
     var hex = "0123456789abcdef"
     var name = prefix
@@ -59,7 +63,21 @@ def scratch(files: list[(str, str)]) -> str:
     var base = "/tmp/patedit-tests"
     mkdir_p(base)
     run_process(
-        ["find", base, "-mindepth", "1", "-maxdepth", "1", "-mmin", "+10", "-exec", "rm", "-rf", "{}", "+"],
+        [
+            "find",
+            base,
+            "-mindepth",
+            "1",
+            "-maxdepth",
+            "1",
+            "-mmin",
+            "+10",
+            "-exec",
+            "rm",
+            "-rf",
+            "{}",
+            "+",
+        ],
     )
     # tests run in parallel: a random name each (short: the status bar
     # shows it)

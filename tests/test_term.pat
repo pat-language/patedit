@@ -5,7 +5,13 @@ reports, the key encodings."""
 from patty.term import headless
 from patty.input import Event, Parser, key_event, SHIFT, ALT, CTRL
 from patedit.termtab import encode_key, encode_mouse
-from patedit.native import MODE_APP_CURSOR, MODE_SGR_MOUSE, MODE_MOUSE_CLICK, MODE_MOUSE_DRAG, MODE_KITTY_DISAMBIGUATE
+from patedit.native import (
+    MODE_APP_CURSOR,
+    MODE_SGR_MOUSE,
+    MODE_MOUSE_CLICK,
+    MODE_MOUSE_DRAG,
+    MODE_KITTY_DISAMBIGUATE,
+)
 from util import scratch, editor, frames, wait_screen, sleep_ms
 
 def test_shell_echo_round_trip():

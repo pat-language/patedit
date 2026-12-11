@@ -20,7 +20,13 @@ from theme import Theme
 from git import GitStatus, GitFile
 from keys import lookup
 
-private TITLES = [("conflicts", "MERGE CONFLICTS"), ("staged", "STAGED CHANGES"), ("changes", "CHANGES"), ("untracked", "UNTRACKED"), ("unseen", "CHANGED SINCE LAST LOOK")]
+private TITLES = [
+    ("conflicts", "MERGE CONFLICTS"),
+    ("staged", "STAGED CHANGES"),
+    ("changes", "CHANGES"),
+    ("untracked", "UNTRACKED"),
+    ("unseen", "CHANGED SINCE LAST LOOK"),
+]
 
 class GitPanel:
     """The Git tab's state.
@@ -266,7 +272,12 @@ class GitPanel:
         var right = self.busy if self.busy != "" else "↑Push ↓Pull"
         var rw = text_width(right)
         with a = t.at(Rect(r.x, r.y, r.w, 1)):
-            t.put(1, 0, truncate(self.branch_line(), max(1, r.w - rw - 3)), Style(th.accent, -1, BOLD))
+            t.put(
+                1,
+                0,
+                truncate(self.branch_line(), max(1, r.w - rw - 3)),
+                Style(th.accent, -1, BOLD),
+            )
             if self.busy != "":
                 t.put(max(1, r.w - rw - 1), 0, right, Style(th.yellow(), -1, ITALIC))
             else:
@@ -335,7 +346,11 @@ class GitPanel:
                     var f = self.all[self.sel].clone()
                     if e.x >= r.x + r.w - 2 and f.section != "unseen":
                         action = "unstage" if f.section == "staged" else "stage"
-                    elif e.x >= r.x + r.w - 4 and e.x < r.x + r.w - 2 and (f.section == "changes" or f.section == "untracked"):
+                    elif (
+                        e.x >= r.x + r.w - 4
+                        and e.x < r.x + r.w - 2
+                        and (f.section == "changes" or f.section == "untracked")
+                    ):
                         # the discard button (asks first)
                         action = "discard"
                     else:
@@ -373,7 +388,12 @@ class GitPanel:
                         t.put(r.w - 4, y, "↶", Style(th.muted, -1, BOLD))
                     if sec != "unseen":
                         # the section's global + / - (stage / unstage all)
-                        t.put(r.w - 2, y, "−" if sec == "staged" else "+", Style(th.muted, -1, BOLD))
+                        t.put(
+                            r.w - 2,
+                            y,
+                            "−" if sec == "staged" else "+",
+                            Style(th.muted, -1, BOLD),
+                        )
                     continue
                 var f = self.all[fi].clone()
                 var bg = -1
@@ -405,16 +425,31 @@ class GitPanel:
                 if f.orig != "":
                     name = f.orig + " → " + f.path
                 var unstaged = f.section == "changes" or f.section == "untracked"
-                t.put(2 + lw, y, truncate(name, max(1, r.w - (7 if unstaged else 5) - lw)), Style(-1, bg, 0))
+                t.put(
+                    2 + lw,
+                    y,
+                    truncate(name, max(1, r.w - (7 if unstaged else 5) - lw)),
+                    Style(-1, bg, 0),
+                )
                 if unstaged:
                     t.put(r.w - 4, y, "↶", Style(th.muted, bg, BOLD))
                 if f.section != "unseen":
-                    t.put(r.w - 2, y, "−" if f.section == "staged" else "+", Style(th.muted, bg, BOLD))
+                    t.put(
+                        r.w - 2,
+                        y,
+                        "−" if f.section == "staged" else "+",
+                        Style(th.muted, bg, BOLD),
+                    )
         if self.confirming():
             var n = len(cl) + 1
             with a = t.at(Rect(r.x, r.y + r.h - n, r.w, n)):
                 t.fill(Style(-1, th.panel, 0))
                 for j in range(len(cl)):
-                    t.put(1, j, truncate(cl[j], max(1, r.w - 2)), Style(th.red(), th.panel, BOLD) if j == 0 else Style(th.fg, th.panel, 0))
+                    t.put(
+                        1,
+                        j,
+                        truncate(cl[j], max(1, r.w - 2)),
+                        Style(th.red(), th.panel, BOLD) if j == 0 else Style(th.fg, th.panel, 0),
+                    )
                 t.put(1, n - 1, "y: yes   any other key: no", Style(th.fg, th.panel, 0))
         return action

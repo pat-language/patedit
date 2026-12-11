@@ -13,7 +13,35 @@ from patty.style import Style, DIM, ITALIC, GRAY, BOLD
 from patty.layout import Rect
 from patty.input import Event, SHIFT, ALT, CTRL
 from agents import interactive
-from native import term_spawn, term_write, term_write_byte, term_resize, term_render, term_cursor, term_mode, term_scroll, term_select, term_selection, term_status, term_close, term_history, term_title, term_clipboard, MODE_APP_CURSOR, MODE_BRACKETED_PASTE, MODE_SGR_MOUSE, MODE_MOUSE_CLICK, MODE_MOUSE_DRAG, MODE_MOUSE_MOTION, MODE_MOUSE_ANY, MODE_ALT_SCREEN, MODE_ALT_SCROLL, MODE_FOCUS, MODE_UTF8_MOUSE, MODE_KITTY_DISAMBIGUATE
+from native import (
+    term_spawn,
+    term_write,
+    term_write_byte,
+    term_resize,
+    term_render,
+    term_cursor,
+    term_mode,
+    term_scroll,
+    term_select,
+    term_selection,
+    term_status,
+    term_close,
+    term_history,
+    term_title,
+    term_clipboard,
+    MODE_APP_CURSOR,
+    MODE_BRACKETED_PASTE,
+    MODE_SGR_MOUSE,
+    MODE_MOUSE_CLICK,
+    MODE_MOUSE_DRAG,
+    MODE_MOUSE_MOTION,
+    MODE_MOUSE_ANY,
+    MODE_ALT_SCREEN,
+    MODE_ALT_SCROLL,
+    MODE_FOCUS,
+    MODE_UTF8_MOUSE,
+    MODE_KITTY_DISAMBIGUATE,
+)
 
 class TermTab:
     """A terminal tab.

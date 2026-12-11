@@ -176,7 +176,13 @@ def ensure_parsed(d: var Doc, lang: str, now: float) -> bool:
     now: the time.
     returns: whether a parse is still due (the caller draws again soon).
     """
-    if lang != "rust" and lang != "python" and lang != "markdown" and lang != "toml" and lang != "yaml":
+    if (
+        lang != "rust"
+        and lang != "python"
+        and lang != "markdown"
+        and lang != "toml"
+        and lang != "yaml"
+    ):
         d.hl_native = false
         return false
     if d.hl_version == d.version:
@@ -418,7 +424,12 @@ def draw_doc(
                     st = st.with_bg(line_bg)
                 if ry >= 0 and x + w > d.scroll_x:
                     var vx = base + max(x, d.scroll_x) - rx0 - d.scroll_x
-                    if run_x < 0 or st.fg != run_st.fg or st.bg != run_st.bg or st.attrs != run_st.attrs:
+                    if (
+                        run_x < 0
+                        or st.fg != run_st.fg
+                        or st.bg != run_st.bg
+                        or st.attrs != run_st.attrs
+                    ):
                         if run_x >= 0:
                             t.put(gw + run_x, ry, "".join(run), run_st)
                         run = []

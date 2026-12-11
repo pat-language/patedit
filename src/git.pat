@@ -171,7 +171,9 @@ def parse_status(out: str) -> GitStatus:
         elif r.starts_with("u "):
             var p = __field_end(r, 10)
             if p >= 0:
-                conflicts.append(GitFile(r.byte_slice(p, r.byte_len()), "", r.byte_slice(2, 4), "conflicts"))
+                conflicts.append(
+                    GitFile(r.byte_slice(p, r.byte_len()), "", r.byte_slice(2, 4), "conflicts"),
+                )
         elif r.starts_with("? "):
             untracked.append(GitFile(r.byte_slice(2, r.byte_len()), "", "U", "untracked"))
     for f in move conflicts:
@@ -453,7 +455,10 @@ def push_args(root: str, st: GitStatus) -> (list[str], str):
     elif len(remotes) == 0:
         return ([], "no remote to push to (git remote add origin URL)")
     else:
-        return ([], "no upstream and no origin: push from a terminal with git push -u REMOTE " + st.branch)
+        return (
+            [],
+            "no upstream and no origin: push from a terminal with git push -u REMOTE " + st.branch,
+        )
     return (["push", "-u", remote, st.branch], f"sets the upstream {remote}/{st.branch}")
 
 def failure_kind(err: str) -> str:
@@ -465,7 +470,15 @@ def failure_kind(err: str) -> str:
     "" for another reason.
     """
     var e = err.lower()
-    if e.contains("terminal prompts disabled") or e.contains("could not read username") or e.contains("could not read password") or e.contains("authentication failed") or e.contains("permission denied (publickey") or e.contains("host key verification failed") or e.contains("passphrase"):
+    if (
+        e.contains("terminal prompts disabled")
+        or e.contains("could not read username")
+        or e.contains("could not read password")
+        or e.contains("authentication failed")
+        or e.contains("permission denied (publickey")
+        or e.contains("host key verification failed")
+        or e.contains("passphrase")
+    ):
         return "auth"
     if e.contains("[rejected]") or e.contains("non-fast-forward") or e.contains("fetch first"):
         return "rejected"

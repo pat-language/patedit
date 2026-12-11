@@ -175,7 +175,11 @@ def __list_marker(s: str) -> (int, str, int):
     var ind = __indent(s)
     var t = s.trim_start()
     var n = t.byte_len()
-    if n >= 2 and (t.byte(0) == 45 or t.byte(0) == 42 or t.byte(0) == 43) and (t.byte(1) == 32 or t.byte(1) == 9):
+    if (
+        n >= 2
+        and (t.byte(0) == 45 or t.byte(0) == 42 or t.byte(0) == 43)
+        and (t.byte(1) == 32 or t.byte(1) == 9)
+    ):
         return (ind, t.byte_slice(0, 1), ind + 2)
     if n >= 1 and (t.byte(0) == 45 or t.byte(0) == 42 or t.byte(0) == 43) and n == 1:
         return (ind, t.byte_slice(0, 1), ind + 2)
@@ -245,7 +249,13 @@ def __starts_block(s: str) -> bool:
     s: the line.
     returns: true for a heading, a fence, a rule, a quote or a list item.
     """
-    return __heading_level(s) > 0 or __is_fence(s) or __is_rule(s) or s.trim_start().starts_with(">") or __list_marker(s)[1] != ""
+    return (
+        __heading_level(s) > 0
+        or __is_fence(s)
+        or __is_rule(s)
+        or s.trim_start().starts_with(">")
+        or __list_marker(s)[1] != ""
+    )
 
 # ---- inline ---------------------------------------------------------------
 
@@ -272,7 +282,17 @@ def __url_end(s: str, i: int) -> int:
         j += 1
     while j > i:
         var b = s.byte(j - 1)
-        if b == 46 or b == 44 or b == 59 or b == 58 or b == 41 or b == 33 or b == 63 or b == 39 or b == 34:
+        if (
+            b == 46
+            or b == 44
+            or b == 59
+            or b == 58
+            or b == 41
+            or b == 33
+            or b == 63
+            or b == 39
+            or b == 34
+        ):
             j -= 1
         else:
             break
@@ -296,14 +316,30 @@ def inline(s: str, base: Style, th: Theme) -> list[Seg]:
     var start = 0
     while i < n:
         var b = s.byte(i)
-        var special = b == 92 or b == 96 or b == 42 or b == 95 or b == 126 or b == 91 or b == 33 or b == 60 or b == 104
+        var special = (
+            b == 92
+            or b == 96
+            or b == 42
+            or b == 95
+            or b == 126
+            or b == 91
+            or b == 33
+            or b == 60
+            or b == 104
+        )
         if not special:
             i += 1
             continue
         # the plain text before
         buf.append(s.byte_slice(start, i))
         var st = __style(base, bold, italic, strike)
-        if b == 92 and i + 1 < n and s.byte(i + 1) < 128 and not __is_alnum(s.byte(i + 1)) and s.byte(i + 1) != 32:
+        if (
+            b == 92
+            and i + 1 < n
+            and s.byte(i + 1) < 128
+            and not __is_alnum(s.byte(i + 1))
+            and s.byte(i + 1) != 32
+        ):
             # an escaped character
             buf.append(s.byte_slice(i + 1, i + 2))
             i += 2
@@ -379,7 +415,9 @@ def inline(s: str, base: Style, th: Theme) -> list[Seg]:
             var ce = s.find_from(")", cb + 2) if cb > 0 else -1
             if cb > 0 and ce > 0:
                 __flush(out, buf, st)
-                out.append(Seg("[image: " + s.byte_slice(i + 2, cb) + "]", Style(th.muted, -1, ITALIC)))
+                out.append(
+                    Seg("[image: " + s.byte_slice(i + 2, cb) + "]", Style(th.muted, -1, ITALIC)),
+                )
                 i = ce + 1
                 start = i
                 continue
@@ -398,7 +436,11 @@ def inline(s: str, base: Style, th: Theme) -> list[Seg]:
                     var sp = url.find(" ")
                     if sp > 0:
                         url = url.byte_slice(0, sp)
-                    for sg in inline(s.byte_slice(i + 1, cb), Style(th.accent, -1, UNDERLINE | st.attrs), th):
+                    for sg in inline(
+                        s.byte_slice(i + 1, cb),
+                        Style(th.accent, -1, UNDERLINE | st.attrs),
+                        th,
+                    ):
                         var x = sg.clone()
                         x.link = url
                         out.append(x)
@@ -413,7 +455,10 @@ def inline(s: str, base: Style, th: Theme) -> list[Seg]:
             # an autolink <https://...>
             var ce = s.find_from(">", i + 1)
             var inner = s.byte_slice(i + 1, ce) if ce > 0 else ""
-            if ce > 0 and (inner.starts_with("http://") or inner.starts_with("https://") or inner.starts_with("mailto:")):
+            if (
+                ce > 0
+                and (inner.starts_with("http://") or inner.starts_with("https://") or inner.starts_with("mailto:"))
+            ):
                 __flush(out, buf, st)
                 out.append(Seg(inner, Style(th.accent, -1, UNDERLINE), inner))
                 i = ce + 1
@@ -423,7 +468,11 @@ def inline(s: str, base: Style, th: Theme) -> list[Seg]:
             i += 1
             start = i
             continue
-        if b == 104 and (i == 0 or s.byte(i - 1) == 32 or s.byte(i - 1) == 40) and (s.find_from("https://", i) == i or s.find_from("http://", i) == i):
+        if (
+            b == 104
+            and (i == 0 or s.byte(i - 1) == 32 or s.byte(i - 1) == 40)
+            and (s.find_from("https://", i) == i or s.find_from("http://", i) == i)
+        ):
             var e = __url_end(s, i)
             __flush(out, buf, st)
             var url = s.byte_slice(i, e)
@@ -498,7 +547,13 @@ def wrap(segs: list[Seg], width: int) -> list[MdRow]:
                 x = 0
                 space = false
             if x > 0 and space:
-                cur.append(Seg(" ", Style(-1, space_st.bg if sg.link == "" else -1, space_st.attrs & STRIKE), sg.link if sg.link != "" else ""))
+                cur.append(
+                    Seg(
+                        " ",
+                        Style(-1, space_st.bg if sg.link == "" else -1, space_st.attrs & STRIKE),
+                        sg.link if sg.link != "" else "",
+                    ),
+                )
                 x += 1
             space = false
             if x + ww <= w:
@@ -655,7 +710,14 @@ def __table_rows(lines: list[str], width: int, th: Theme) -> list[MdRow]:
         body.append(__cells(lines[k]))
     return __grid(body, aligns, width, th, true, 0)
 
-def __grid(body: list[list[str]], aligns: list[str], width: int, th: Theme, markdown: bool, max_col: int) -> list[MdRow]:
+def __grid(
+    body: list[list[str]],
+    aligns: list[str],
+    width: int,
+    th: Theme,
+    markdown: bool,
+    max_col: int,
+) -> list[MdRow]:
     """A table with box-drawing borders: the first row the header (bold),
     each column aligned as `aligns` says ("left", "right", "center"),
     narrowed (its cells wrapped) when the width is short.
@@ -889,7 +951,16 @@ def render_table(text: str, sep: char, width: int, th: Theme) -> list[MdRow]:
     var out = __grid(body, aligns, width, th, false, TABLE_COLUMN)
     var more = got[1] - len(body)
     if more > 0:
-        out.append(MdRow([Seg(f"… {more} more rows (the preview shows the first {TABLE_ROWS})", Style(th.muted, -1, 0))]))
+        out.append(
+            MdRow(
+                [
+                    Seg(
+                        f"… {more} more rows (the preview shows the first {TABLE_ROWS})",
+                        Style(th.muted, -1, 0),
+                    ),
+                ],
+            ),
+        )
     return out
 
 # ---- blocks ---------------------------------------------------------------
@@ -995,11 +1066,17 @@ def __blocks(lines: list[str], width: int, th: Theme, depth: int) -> list[MdRow]
             var level = 0
             while i < n and lines[i].trim() != "":
                 var t = lines[i].trim()
-                if t.byte_len() > 0 and (t.replace("=", "") == "" or (t.replace("-", "") == "" and t.byte_len() >= 2)):
+                if (
+                    t.byte_len() > 0
+                    and (t.replace("=", "") == "" or (t.replace("-", "") == "" and t.byte_len() >= 2))
+                ):
                     level = 1 if t.starts_with("=") else 2
                     i += 1
                     break
-                if __starts_block(lines[i]) or (i + 1 < n and lines[i].contains("|") and __is_table_sep(lines[i + 1])):
+                if (
+                    __starts_block(lines[i])
+                    or (i + 1 < n and lines[i].contains("|") and __is_table_sep(lines[i + 1]))
+                ):
                     break
                 para.append(t)
                 i += 1
@@ -1010,7 +1087,10 @@ def __blocks(lines: list[str], width: int, th: Theme, depth: int) -> list[MdRow]
                 block = wrap(inline(joined, Style(), th), width)
         # a blank row where the text has a blank line (and around
         # headings and rules)
-        if not first and (blank or (len(out) > 0 and len(block) > 0 and (__heading_level(s) > 0 or __is_rule(s)))):
+        if (
+            not first
+            and (blank or (len(out) > 0 and len(block) > 0 and (__heading_level(s) > 0 or __is_rule(s))))
+        ):
             out.append(MdRow([]))
         first = false
         blank = false

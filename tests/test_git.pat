@@ -69,7 +69,16 @@ def test_parse_status():
     both sections, a rename, a conflict, an untracked file; paths with
     spaces."""
     var z = str(char(0))
-    var out = "# branch.oid abc" + z + "# branch.head main" + z + "# branch.upstream origin/main" + z + "# branch.ab +2 -1" + z
+    var out = (
+        "# branch.oid abc"
+        + z
+        + "# branch.head main"
+        + z
+        + "# branch.upstream origin/main"
+        + z
+        + "# branch.ab +2 -1"
+        + z
+    )
     out = out + "1 MM N... 100644 100644 100644 h1 h2 a b.txt" + z
     out = out + "2 R. N... 100644 100644 100644 h1 h2 R100 new name.txt" + z + "old.txt" + z
     out = out + "u UU N... 100644 100644 100644 100644 h1 h2 h3 conf.txt" + z
@@ -514,7 +523,10 @@ def test_old_state_changed_list_loads() throws ValueError:
     var root = __repo()
     mkdir_p(state_of(root))
     write_file(state_of(root) + "/seen-0.txt", "one\ntwo\nthree\n")
-    write_file(state_of(root) + "/state.json", "{\"version\": 1, \"side_tab\": 1, \"changed\": [{\"path\": \"a.txt\", \"seen\": \"seen-0.txt\"}]}\n")
+    write_file(
+        state_of(root) + "/state.json",
+        "{\"version\": 1, \"side_tab\": 1, \"changed\": [{\"path\": \"a.txt\", \"seen\": \"seen-0.txt\"}]}\n",
+    )
     var a = editor(root)
     a.load_state()
     var t = headless(110, 30)
@@ -628,7 +640,10 @@ def test_push_pull_fetch_with_a_remote():
 def test_remote_failures_explained():
     """Why a push, pull or fetch failed, from git's words; a branch without
     remote cannot be pushed."""
-    assert failure_kind("fatal: could not read Username for 'https://github.com': terminal prompts disabled") == "auth"
+    assert (
+        failure_kind("fatal: could not read Username for 'https://github.com': terminal prompts disabled")
+        == "auth"
+    )
     assert failure_kind("git@github.com: Permission denied (publickey).") == "auth"
     assert failure_kind(" ! [rejected]        main -> main (fetch first)") == "rejected"
     assert failure_kind("fatal: Not possible to fast-forward, aborting.") == "diverged"

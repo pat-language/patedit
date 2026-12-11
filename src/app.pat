@@ -34,7 +34,28 @@ from highlight import Lexer, lexer_for, lang_of, comment_prefix
 from palette import Palette
 from keys import Binding, bindings, commands, key_for
 from theme import Theme, all_themes, theme_named, default_theme
-from git import GitJob, no_job, start_job, job_result, push_args, failure_kind, last_lines, ref_range, GitFile, GitResult, read_status, git_dir, diff_sides, stage, unstage, stage_all, unstage_all, discard, discard_many, commit
+from git import (
+    GitJob,
+    no_job,
+    start_job,
+    job_result,
+    push_args,
+    failure_kind,
+    last_lines,
+    ref_range,
+    GitFile,
+    GitResult,
+    read_status,
+    git_dir,
+    diff_sides,
+    stage,
+    unstage,
+    stage_all,
+    unstage_all,
+    discard,
+    discard_many,
+    commit,
+)
 from gitpanel import GitPanel
 from help import Help
 from mdrender import MdRow, Seg, render, render_table
@@ -48,7 +69,23 @@ from files import stat, mkdir_p, write_atomic, is_binary
 from matcher import Matcher, matcher
 from search import Hit, SearchState, search_start, search_poll
 from std.json import Json
-from json import parse, dump, obj, jstr, jint, jfloat, jbool, jarr, jfield, jitems, jkeys, jstr_or, jint_or, jfloat_or, jbool_or
+from json import (
+    parse,
+    dump,
+    obj,
+    jstr,
+    jint,
+    jfloat,
+    jbool,
+    jarr,
+    jfield,
+    jitems,
+    jkeys,
+    jstr_or,
+    jint_or,
+    jfloat_or,
+    jbool_or,
+)
 # the panes' least sizes shown, in cells (a pane's fraction kept as set);
 # on a screen too small for both, the main pane's minimum wins
 SIDE_MIN = 12
@@ -62,11 +99,11 @@ class Options:
     agent: the coding agent's command (the first terminal tab).
     agent_resume: the command that resumes it when the project reopens.
     shell: the second tab's command ("" for the user's shell).
-    restore: whether to restore the saved state.
-    start_terms: whether to start the terminals (tests leave them off).
     agent_shell: the shell agent commands run in, interactively, so its
     aliases and functions are found (main sets `$SHELL`; "" runs them by
     /bin/sh).
+    restore: whether to restore the saved state.
+    start_terms: whether to start the terminals (tests leave them off).
     """
     agent: str = "claude"
     agent_resume: str = "claude --continue"
@@ -1201,7 +1238,10 @@ class App:
                 self.find_open = true
                 self.replace_open = false
                 self.find_field = 0
-                if self.docs[i].has_sel() and self.docs[i].sel_range()[0].line == self.docs[i].sel_range()[1].line:
+                if (
+                    self.docs[i].has_sel()
+                    and self.docs[i].sel_range()[0].line == self.docs[i].sel_range()[1].line
+                ):
                     self.find_query = self.docs[i].selected_text()
             case "replace":
                 # the find bar with its replace field: the focus there once
@@ -1756,18 +1796,27 @@ class App:
                         case "pull":
                             msg = "pulled: " + last_lines(r.out + "\n" + r.err, 1)
                         case _:
-                            msg = "fetched" + (": " + last_lines(r.err, 1) if r.err.trim() != "" else "")
+                            msg = (
+                                "fetched"
+                                + (": " + last_lines(r.err, 1) if r.err.trim() != "" else "")
+                            )
                     self.say(msg)
                     return
                 var why = failure_kind(r.err + "\n" + r.out)
                 match why:
                     case "auth":
                         self.git_retry = args
-                        self.say(kind + ": credentials needed (" + last_lines(r.err, 1) + "): a runs it in a terminal tab")
+                        self.say(
+                            kind + ": credentials needed (" + last_lines(r.err, 1) + "): a runs it in a terminal tab",
+                        )
                     case "rejected":
-                        self.say("push rejected: the remote has commits this branch lacks; pull (P) first")
+                        self.say(
+                            "push rejected: the remote has commits this branch lacks; pull (P) first",
+                        )
                     case "diverged":
-                        self.say("pull: the branches diverged (no fast-forward); merge or rebase in a terminal")
+                        self.say(
+                            "pull: the branches diverged (no fast-forward); merge or rebase in a terminal",
+                        )
                     case _:
                         self.say(kind + " failed: " + last_lines(r.err + "\n" + r.out, 2))
             case None:
@@ -1935,7 +1984,9 @@ class App:
             if staged_only:
                 next = "index"
         self.open_git_diff(GitFile(path, "", "", "changes"), next)
-        self.say("diff: " + ("since last look" if next == "seen" else ("HEAD → index" if next == "index" else "index → working tree")) + " (Tab switches)")
+        self.say(
+            "diff: " + ("since last look" if next == "seen" else ("HEAD → index" if next == "index" else "index → working tree")) + " (Tab switches)",
+        )
 
     def git_action(var self, act: str):
         """Carry out what the Git tab asked for.
@@ -1963,7 +2014,10 @@ class App:
                     match sel:
                         case Some(f):
                             var seen = self.git.unseen.contains(f.path) or f.section == "unseen"
-                            self.open_git_diff(f, ("index" if f.section == "staged" else "work") if seen else "seen")
+                            self.open_git_diff(
+                                f,
+                                ("index" if f.section == "staged" else "work") if seen else "seen",
+                            )
                         case None:
                             pass
             case "open":
@@ -1983,7 +2037,10 @@ class App:
                 match sel:
                     case Some(f):
                         if f.section == "staged":
-                            self.__git_done(unstage(self.root, f.path, has_head), "unstaged " + f.path)
+                            self.__git_done(
+                                unstage(self.root, f.path, has_head),
+                                "unstaged " + f.path,
+                            )
                     case None:
                         pass
             case "stage_all":
@@ -2013,7 +2070,10 @@ class App:
                     for i in idx:
                         fs.append(self.git.all[i].clone())
                     if len(fs) > 0:
-                        self.__git_done(discard_many(self.root, fs), "discarded " + str(len(fs)) + " file" + ("s" if len(fs) > 1 else ""))
+                        self.__git_done(
+                            discard_many(self.root, fs),
+                            "discarded " + str(len(fs)) + " file" + ("s" if len(fs) > 1 else ""),
+                        )
                 elif k >= 0 and k < len(self.git.all):
                     var f = self.git.all[k].clone()
                     self.__git_done(discard(self.root, f), "discarded " + f.path)
@@ -2249,7 +2309,12 @@ class App:
         if self.palette.open or self.agent_form.open:
             return
         for e in t.events():
-            if e.kind == "mouse" and e.action == "press" and e.button == "left" and r.contains(e.x, e.y):
+            if (
+                e.kind == "mouse"
+                and e.action == "press"
+                and e.button == "left"
+                and r.contains(e.x, e.y)
+            ):
                 if self.focus != pane:
                     self.focus = pane
                     self.redraw = true
@@ -2324,7 +2389,12 @@ class App:
                 elif self.side_tab == 3:
                     self.draw_search(t, cr)
                 else:
-                    var act = self.git.draw(t, cr, self.theme, self.focus == "side" and not self.palette.open and not self.agent_form.open)
+                    var act = self.git.draw(
+                        t,
+                        cr,
+                        self.theme,
+                        self.focus == "side" and not self.palette.open and not self.agent_form.open,
+                    )
                     if act != "":
                         self.focus = "side"
                         self.git_action(act)
@@ -2683,10 +2753,16 @@ class App:
                 for d in self.docs:
                     var title = d.name.split("/")[len(d.name.split("/")) - 1]
                     if d.name.starts_with("preview:"):
-                        title = "Preview " + (title.byte_slice(8, title.byte_len()) if title.starts_with("preview:") else title)
+                        title = (
+                            "Preview "
+                            + (title.byte_slice(8, title.byte_len()) if title.starts_with("preview:") else title)
+                        )
                     if d.name.starts_with("git:"):
                         var dm = __diff_mode(d.name)[0]
-                        title = title + (" (index)" if dm == "index" else (" (since look)" if dm == "seen" else " (working)"))
+                        title = (
+                            title
+                            + (" (index)" if dm == "index" else (" (since look)" if dm == "seen" else " (working)"))
+                        )
                     if d.dirty():
                         title = title + " ●"
                     if d.conflict:
@@ -2746,14 +2822,24 @@ class App:
                             "Alt+X      commands      Ctrl+P  go to file",
                             Style(self.theme.muted, -1, 0),
                         )
-                        t.put(2, 5, "Alt+S/J    show/hide the side panes", Style(self.theme.muted, -1, 0))
+                        t.put(
+                            2,
+                            5,
+                            "Alt+S/J    show/hide the side panes",
+                            Style(self.theme.muted, -1, 0),
+                        )
                         t.put(
                             2,
                             6,
                             "Alt+W      follow mode (files the agent writes)",
                             Style(self.theme.muted, -1, 0),
                         )
-                        t.put(2, 7, "Alt+P      pin the shown tab (in the editor)", Style(self.theme.muted, -1, 0))
+                        t.put(
+                            2,
+                            7,
+                            "Alt+P      pin the shown tab (in the editor)",
+                            Style(self.theme.muted, -1, 0),
+                        )
                         t.put(2, 8, "Alt+Q      quit", Style(self.theme.muted, -1, 0))
                 if self.find_open:
                     self.__find_bar(t, Rect(cr.x, cr.y + cr.h, cr.w, bar_h))
@@ -2892,7 +2978,11 @@ class App:
                     self.run(pc, t)
                     continue
             var cmd = self.lookup("editor", e.spec())
-            if cmd == "indent" and self.active >= 0 and self.docs[self.active].name.starts_with("git:"):
+            if (
+                cmd == "indent"
+                and self.active >= 0
+                and self.docs[self.active].name.starts_with("git:")
+            ):
                 # a diff tab: Tab switches the diff
                 self.toggle_diff()
                 continue
@@ -3296,7 +3386,12 @@ class App:
             var cmd = self.lookup("conflict", e.spec())
             if cmd == "":
                 cmd = self.lookup("editor", e.spec())
-                if cmd != "save" and cmd != "close_tab" and cmd != "palette_files" and cmd != "palette_commands":
+                if (
+                    cmd != "save"
+                    and cmd != "close_tab"
+                    and cmd != "palette_files"
+                    and cmd != "palette_commands"
+                ):
                     cmd = ""
             if cmd != "":
                 self.run(cmd, t)
@@ -3394,7 +3489,11 @@ class App:
                     return
                 var k = max(0, min(self.term_active, len(self.terms) - 1))
                 self.term_active = k
-                var focused = self.focus == "term" and not self.palette.open and not self.agent_form.open
+                var focused = (
+                    self.focus == "term"
+                    and not self.palette.open
+                    and not self.agent_form.open
+                )
                 for j in range(len(self.terms)):
                     self.terms[j].focus(focused and j == k)
                 var evs = self.__pane_mouse(t, "term", cr)
@@ -3517,19 +3616,34 @@ class App:
                 # the hints right: "F1 help" stays while the project's name
                 # fits; the file's line and the message share what is left
                 var hint = ""
-                var hints = ["Alt+X commands  Alt+1/2/3 panes  Alt+Q quit  F1 help ", "Alt+X commands  F1 help ", "F1 help "]
+                var hints = [
+                    "Alt+X commands  Alt+1/2/3 panes  Alt+Q quit  F1 help ",
+                    "Alt+X commands  F1 help ",
+                    "F1 help ",
+                ]
                 var hw = 0
                 for k in range(len(hints)):
                     var hk = hints[k]
-                    if hint == "" and (x + 1 + text_width(hk) <= row.w and (k == 2 or x + 50 + text_width(hk) <= row.w)):
+                    if (
+                        hint == ""
+                        and (x + 1 + text_width(hk) <= row.w and (k == 2 or x + 50 + text_width(hk) <= row.w))
+                    ):
                         hint = hk
                         hw = text_width(hk)
                 var room = row.w - hw - 1
                 if self.active >= 0 and self.active < len(self.docs):
                     var d = self.docs[self.active]
-                    var info = d.name + (" ●" if d.dirty() else "") + f"  Ln {d.cur.line + 1}, Col {d.cursor_x() + 1}"
+                    var info = (
+                        d.name
+                        + (" ●" if d.dirty() else "")
+                        + f"  Ln {d.cur.line + 1}, Col {d.cursor_x() + 1}"
+                    )
                     if d.name.starts_with("preview:"):
-                        info = "Preview " + d.name.byte_slice(8, d.name.byte_len()) + "  (Alt+V: the file)"
+                        info = (
+                            "Preview "
+                            + d.name.byte_slice(8, d.name.byte_len())
+                            + "  (Alt+V: the file)"
+                        )
                     elif d.readonly:
                         info = info + "  [read-only]"
                     if room - x > 4:
@@ -3569,7 +3683,15 @@ class App:
         for i in range(len(self.docs)):
             var d = self.docs[i]
             if not d.name.starts_with("git:"):
-                docs.append(obj([("path", jstr(d.name)), ("preview", jbool(d.preview)), ("pinned", jbool(d.pinned))]))
+                docs.append(
+                    obj(
+                        [
+                            ("path", jstr(d.name)),
+                            ("preview", jbool(d.preview)),
+                            ("pinned", jbool(d.pinned)),
+                        ],
+                    ),
+                )
                 if d.name == shown_name:
                     shown = len(docs) - 1
                 if i < self.active:
@@ -3588,7 +3710,15 @@ class App:
             var log = f"term-{i}.log"
             write_file(dir + "/" + log, self.terms[i].history())
             terms.append(
-                obj([("name", jstr(self.terms[i].name)), ("kind", jstr(self.terms[i].kind)), ("command", jstr(self.terms[i].command)), ("resume", jstr(self.terms[i].resume)), ("history", jstr(log))]),
+                obj(
+                    [
+                        ("name", jstr(self.terms[i].name)),
+                        ("kind", jstr(self.terms[i].kind)),
+                        ("command", jstr(self.terms[i].command)),
+                        ("resume", jstr(self.terms[i].resume)),
+                        ("history", jstr(log)),
+                    ],
+                ),
             )
         var exp: list[Json] = []
         for e in self.expanded:
@@ -3692,7 +3822,12 @@ class App:
         for k in jkeys(pos):
             var p = jitems(jfield(pos, k))
             if len(p) == 4:
-                self.positions[k] = [jint_or(p[0], 0), jint_or(p[1], 0), jint_or(p[2], 0), jint_or(p[3], 0)]
+                self.positions[k] = [
+                    jint_or(p[0], 0),
+                    jint_or(p[1], 0),
+                    jint_or(p[2], 0),
+                    jint_or(p[3], 0),
+                ]
         for e in jitems(jfield(st, "expanded")):
             self.expanded.add(jstr_or(e, ""))
         self.git_head = jstr_or(jfield(st, "git_head"), "")

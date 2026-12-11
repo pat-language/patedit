@@ -110,8 +110,14 @@ def test_selection_and_search_across_rows():
     print(t.screen())
     var y1 = 1
     var y2 = 2
-    assert t.style_at(text_width(rows[y1].byte_slice(0, rows[y1].find("dddd"))), y1).bg == a.theme.sel
-    assert t.style_at(text_width(rows[y2].byte_slice(0, rows[y2].find("eeee"))), y2).bg == a.theme.sel
+    assert (
+        t.style_at(text_width(rows[y1].byte_slice(0, rows[y1].find("dddd"))), y1).bg
+        == a.theme.sel
+    )
+    assert (
+        t.style_at(text_width(rows[y2].byte_slice(0, rows[y2].find("eeee"))), y2).bg
+        == a.theme.sel
+    )
     a.find_query = "gggg"
     a.find_open = true
     frames(a, t)
@@ -121,7 +127,10 @@ def test_selection_and_search_across_rows():
         if rows[k].contains("gggg") and gy < 0:
             gy = k
     assert gy >= 2
-    assert t.style_at(text_width(rows[gy].byte_slice(0, rows[gy].find("gggg"))), gy).bg == a.theme.match_bg()
+    assert (
+        t.style_at(text_width(rows[gy].byte_slice(0, rows[gy].find("gggg"))), gy).bg
+        == a.theme.match_bg()
+    )
 
 def test_cursor_kept_in_view_by_rows():
     """Moving down through many wrapped lines scrolls by screen rows: the

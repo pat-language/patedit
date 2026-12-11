@@ -216,7 +216,13 @@ def term_spawn(cmd: str, cwd: str, cols: int, rows: int, prelude: str) -> int:
     var r = min(max(rows, 1), 1000)
     # the inner programs run in patedit's terminal, not in the outer tmux
     # or Ghostty
-    for k in ["TMUX", "TMUX_PANE", "TERM_PROGRAM_VERSION", "KITTY_WINDOW_ID", "GHOSTTY_RESOURCES_DIR"]:
+    for k in [
+        "TMUX",
+        "TMUX_PANE",
+        "TERM_PROGRAM_VERSION",
+        "KITTY_WINDOW_ID",
+        "GHOSTTY_RESOURCES_DIR",
+    ]:
         unset_env(k)
     var argv: list[str] = []
     if cmd.trim() == "":
