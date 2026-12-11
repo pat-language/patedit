@@ -1,14 +1,14 @@
 # Remote patedit: one program on each end
 
-The design of remote patedit. Stages 1 and 2 are built.
+The design of remote patedit. Stages 1 to 3 are built.
 
 ## What it replaces
 
-Remote work today goes through several layers:
+Remote work went through several layers:
 
 - Ghostty, then mosh, then tmux, then patedit, then the terminals it holds.
-- An ssh `RemoteForward` and two launchd agents, which open remote files on
-  the Mac (`--open-server`).
+- An ssh `RemoteForward` and two launchd agents, which opened remote files
+  on the Mac (`--open-server`, removed in stage 3).
 
 Each layer has its own settings for keys, mouse, clipboard and colours. A new
 server needs all of them right, and a copy or an image paste crosses every
@@ -85,7 +85,8 @@ The split follows the code as it stands:
 - `proto` (frames, fields, shared types), `sync` (numbered streams and
   states) and `transport` (the link) are shared. A test reads every client
   module's imports and fails if one reaches a server module.
-- `opener` is replaced by a message on the connection.
+- `opener` is replaced by the `fetch` request and the rule in
+  `localopen.pat`.
 
 **Local use runs both sides in one process**, joined by the same protocol in
 memory. Local and remote then share one code path, and the local tests cover
@@ -184,25 +185,43 @@ numbers and are acknowledged by number.
 
 ## Clipboard and images
 
-- **Copy.** A selection in the editor or in a terminal goes to the user's
-  machine's clipboard directly, with `pbcopy` on macOS. Cmd+C copies it.
-  - A terminal program's own copy (OSC 52) reaches the server's emulator,
-    which passes it to the client.
-  - Nothing relies on the local terminal supporting OSC 52.
+- **Copy.** A selection in the editor or in a terminal goes to the clipboard
+  of the machine the client runs on: `pbcopy` on macOS, `wl-copy` or `xclip`
+  on Linux. Cmd+C copies it. OSC 52 to the outer terminal is used only when
+  no such tool exists.
+- **A program's own copy (OSC 52) needs consent.**
+  - The status bar shows the terminal, the first line and the size. Enter
+    accepts and Esc refuses.
+  - Above 64 KiB the copy is refused unasked.
+  - This applies in local and remote mode.
 - **Paste.** Cmd+V reads the local clipboard and sends it to the focused
   document or terminal, bracketed if the program asked for it.
-- **Image paste.** When the local clipboard holds an image, a paste into a
-  terminal:
-  - uploads the image to the server as
-    `~/.cache/patedit/paste/<sha256>.png`;
-  - types that path into the terminal. Claude Code takes an image given as a
-    path.
-  - Reading an image from the macOS clipboard needs AppKit's NSPasteboard,
-    through a small native shim or `osascript`. Which one is to be decided.
-- **Opening a file in a local app** (a PDF, an image, a spreadsheet): the
-  client fetches the file over the connection, writes it under `$TMPDIR` and
-  runs `open`. Web addresses open the same way. This replaces
-  `--open-server`, the `RemoteForward` and the two launchd agents.
+- **Image paste.**
+  - When the local clipboard holds an image, a paste into a terminal
+    uploads it with `paste_put` requests: 256 KiB parts, the SHA-256 checked
+    on the server.
+  - The image is stored as `~/.cache/patedit/paste/<sha256>.png`
+    (directory 0700) and that path is typed. Claude Code takes an image given
+    as a path.
+  - Files there older than 7 days are removed.
+  - The macOS image is read by `native/mac.c`: plain C calling
+    NSPasteboard through the Objective-C runtime loaded with `dlopen`. A TIFF
+    is converted to PNG.
+- **Opening a file in a local app.** One rule, `open_action` in
+  `localopen.pat`, serves remote files, local project files and preview
+  links.
+  - These extensions open: `pdf png jpg jpeg gif webp heic tiff bmp svg mp4
+    mov m4a mp3 wav csv txt docx xlsx pptx html`.
+  - Any other file is shown in Finder (`open -R`) on macOS, or refused
+    elsewhere. Addresses: http, https and mailto only.
+  - A remote file is fetched with `fetch` requests: 256 KiB parts, 4 in
+    flight, at most 512 MiB, written to disk as the parts arrive.
+  - It lands in `~/Library/Caches/patedit/open/` (`$XDG_CACHE_HOME/patedit/open`
+    on Linux). Directories are 0700, files 0600, each marked with
+    `com.apple.quarantine`.
+  - Names lose bidi and control characters and a leading `-` or `.`.
+  - Copies older than 24 h are removed.
+- Protocol fields may hold any bytes.
 
 ## Phase 2: UDP and prediction
 
@@ -271,6 +290,19 @@ Each stage ends with something to check.
      screenshot into Claude Code on a server and have it read; open a remote PDF
      in Preview.
    - Then retire `--open-server` and its agents.
+   - Done:
+     - text selected in a remote terminal reached the Mac clipboard;
+     - an OSC 52 copy was refused with Esc and accepted with Enter;
+     - a pasted PNG arrived on the host with the same SHA-256;
+     - a remote PDF was fetched and opened, and a `.terminal` file only
+       revealed and quarantined.
+     - The opener was a stub (nothing opened on screen), and the image was
+       checked with `sha256sum` rather than read by Claude Code.
+     - `--open-server` was removed.
+     - 129 tests.
+     - Typing within 2% of before. A full redraw beside a busy terminal
+       takes 4% longer, all of it in the emulator's re-wrap of its
+       scrollback on resize.
 4. **UDP in pat's std, then the UDP transport.**
    - Check: a session survives the Mac moving between Wi-Fi and a phone
      connection without a "reconnecting" bar.
