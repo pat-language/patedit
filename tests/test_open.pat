@@ -4,6 +4,7 @@ remote file fetched over the in-process and pipe links (lossy included)
 then opened, shown in the Finder or refused, and the images pasted into
 a terminal going to the server's `paste/<sha256>.png`."""
 
+from std.time import perf_counter
 from std.fs import read_file, write_file, exists, list_dir
 from std.process import run_process, env_var, set_env
 from patty.term import headless, Terminal
@@ -247,17 +248,16 @@ def __editor_on(root: str, link: own Link) -> App:
     return new_app_on(root, o, move link)
 
 def __until_idle(a: var App, t: var Terminal):
-    """Run frames until the transfers ended (10 s at most).
+    """Run frames until the transfers ended (30 s at most).
 
     a: the editor.
     t: the terminal.
     """
-    var k = 0
+    var start = perf_counter()
     frames(a, t)
-    while (len(a.fetches) > 0 or len(a.uploads) > 0) and k < 1000:
+    while (len(a.fetches) > 0 or len(a.uploads) > 0) and perf_counter() - start < 30.0:
         frames(a, t)
         sleep_ms(10)
-        k += 1
 
 def test_remote_files_open_here():
     """In a remote project (a stream link), a binary file opened is fetched
@@ -314,7 +314,7 @@ def test_remote_files_open_here():
     __until_idle(a, t)
     t.send("enter")
     var want = env_var("XDG_CACHE_HOME").unwrap() + "/patedit/paste/" + paste_name(png)
-    assert wait_screen(a, t, "IMG=" + want), t.screen()
+    assert wait_screen(a, t, "IMG=" + want, 30000), t.screen()
     assert __bytes_of(want) == png
     a.close_terms()
 

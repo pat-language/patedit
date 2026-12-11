@@ -108,7 +108,7 @@ def raw_slice(s: str, a: int, b: int) -> str:
     b: past the last (b <= s.byte_len()).
     returns: the bytes.
     """
-    if b <= a:
+    if b <= a or b > s.byte_len():
         return ""
     unsafe:
         return __str_make(s.text_ptr().offset(a), b - a)

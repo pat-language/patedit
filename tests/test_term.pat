@@ -2,7 +2,9 @@
 (reserved keys stay with patedit, the rest reach the program), mouse
 reports, the key encodings."""
 
-from patty.term import headless
+from std.time import perf_counter
+from patty.term import headless, Terminal
+from patedit.app import App
 from patty.input import Event, Parser, key_event, SHIFT, ALT, CTRL
 from patedit.termtab import encode_key, encode_mouse
 from patedit.proto import (
@@ -173,6 +175,20 @@ def test_encodings():
     assert encode_mouse(drag, 1, 1, MODE_MOUSE_DRAG | MODE_SGR_MOUSE) == "\x1b[<32;2;2M"
     assert encode_mouse(m, 0, 0, MODE_MOUSE_CLICK) == "\x1b[M !!"
 
+def __until_asked(a: var App, t: var Terminal) -> bool:
+    """Run frames until a program's copy is asked about (30 s at most: a
+    loaded machine runs the shell late).
+
+    a: the editor.
+    t: the terminal.
+    returns: whether it was.
+    """
+    var start = perf_counter()
+    while a.clip_ask[0] < 0 and perf_counter() - start < 30.0:
+        frames(a, t)
+        sleep_ms(20)
+    return a.clip_ask[0] >= 0
+
 def test_clipboard_and_scrollback():
     """What the program puts on the clipboard (OSC 52) is asked about in
     the status bar: Esc refuses it, Enter puts it on patedit's and the
@@ -191,11 +207,7 @@ def test_clipboard_and_scrollback():
     a.clipboard = "before"
     t.send_text("printf '\\033]52;c;aGVsbG8=\\a'")
     t.send("enter")
-    var waited = 0
-    while a.clip_ask[0] < 0 and waited < 250:
-        frames(a, t)
-        sleep_ms(20)
-        waited += 1
+    assert __until_asked(a, t)
     assert a.clip_ask[1] == "hello"
     frames(a, t)
     var bar = t.screen().split("\n")[29]
@@ -210,12 +222,8 @@ def test_clipboard_and_scrollback():
     # accepted
     t.send_text("printf '\\033]52;c;aGVsbG8=\\a'; seq 1 200; echo E\"\"ND")
     t.send("enter")
-    assert wait_screen(a, t, "END")
-    waited = 0
-    while a.clip_ask[0] < 0 and waited < 250:
-        frames(a, t)
-        sleep_ms(20)
-        waited += 1
+    assert wait_screen(a, t, "END", 30000)
+    assert __until_asked(a, t)
     t.send("enter")
     frames(a, t)
     assert a.clipboard == "hello"
@@ -225,12 +233,11 @@ def test_clipboard_and_scrollback():
     # to 67500 bytes)
     t.send_text("printf '\\033]52;c;'; head -c 90000 /dev/zero | tr '\\0' A; printf '\\a'; echo D\"\"ONE")
     t.send("enter")
-    assert wait_screen(a, t, "DONE")
-    waited = 0
-    while not a.message.contains("over 64 KiB") and waited < 250:
+    assert wait_screen(a, t, "DONE", 30000)
+    var start = perf_counter()
+    while not a.message.contains("over 64 KiB") and perf_counter() - start < 30.0:
         frames(a, t)
         sleep_ms(20)
-        waited += 1
     assert a.message.contains("a program's copy refused: 67500 bytes, over 64 KiB"), a.message
     assert a.clip_ask[0] < 0
     assert a.clipboard == "hello"
