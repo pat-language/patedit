@@ -90,6 +90,7 @@ MAIN_MIN_W = 20
 TERM_MIN = 4
 MAIN_MIN_H = 3
 
+@clone
 class Options:
     """How patedit runs.
 
@@ -442,6 +443,9 @@ class App:
         self.__drain()
         self.conn.pump()
         self.__take()
+        if self.conn.refused > 0:
+            self.conn.refused = 0
+            self.say("terminal input refused: 16 KB held already")
         var rounds = 0
         while rounds < 8:
             # a new status first (HEAD moved: every file seen), then the
@@ -831,6 +835,8 @@ class App:
         var st = r.s()
         var has_base = r.b()
         var baseline = r.s()
+        var unsaved = r.b()
+        var working = r.s()
         var d = new_doc(self.next_id, path, rel, text)
         self.next_id += 1
         d.readonly = readonly
@@ -842,6 +848,13 @@ class App:
             var e: dict[str, str] = {"stat": st, "ext": "0"}
             self.conn.known(f"doc:{d.id}", e)
             self.bases[d.id] = "0"
+            if unsaved:
+                # the unsaved edits a previous client left (it detached
+                # or was taken over): one edit, undone by undo
+                var last = d.line_count() - 1
+                d.replace(Pos(0, 0), Pos(last, d.line(last).byte_len()), working)
+                d.cur = Pos(0, 0)
+                d.anchor = d.cur
         d.wrap = not self.nowrap.contains(rel)
         if self.positions.contains(rel):
             var p = self.positions[rel]
@@ -3967,6 +3980,20 @@ class App:
         t: the terminal.
         """
         var th = self.theme
+        var link_status = self.conn.link.status()
+        if link_status != "":
+            # the thin reconnecting bar: the screen as it was above it
+            with a = t.column():
+                var row = t.region()
+                with b = t.at(row):
+                    t.fill(Style(th.bg, th.yellow(), 0))
+                    var bar = " " + link_status + " "
+                    if self.message != "" and perf_counter() - self.message_time < 6.0:
+                        bar = bar + "| " + self.message + " "
+                    else:
+                        bar = bar + "(typing in files is kept) "
+                    t.put(0, 0, truncate(bar, row.w), Style(th.bg, th.yellow(), BOLD))
+            return
         with a = t.column():
             var row = t.region()
             with b = t.at(row):
@@ -4241,6 +4268,66 @@ class App:
                 out.append(jstr_or(jfield(tj, "history"), ""))
             self.term_active = jint_or(jfield(st, "term_active"), 0)
         return out
+
+    def resume_session(var self, t: Terminal) -> bool:
+        """Join a session that runs on the server (a client attaching to
+        `patedit --serve` while another left it): the panes and files from
+        the state file, the terminals that run (not started again: their
+        screens come as they are), the documents with the unsaved edits a
+        client left.
+
+        t: the terminal drawn on.
+        returns: whether the server had a session running (else the
+            caller starts one as usual).
+        """
+        var r = self.__call("session", Writer())
+        var nt = r.i()
+        var tabs: list[TermTab] = []
+        var top = 0
+        for k in range(nt):
+            var tid = r.i()
+            var name = r.s()
+            var kind = r.s()
+            var command = r.s()
+            var resume = r.s()
+            var cwd = r.s()
+            var tt = TermTab(name, kind, command, resume, cwd)
+            tt.shell = r.s()
+            tt.id = tid
+            tt.cols = r.i()
+            tt.rows = r.i()
+            tt.exit_code = r.i()
+            top = max(top, tid)
+            tabs.append(tt)
+        var unsaved: list[str] = []
+        var nu = r.i()
+        for k in range(nu):
+            unsaved.append(r.s())
+        if nt == 0 and nu == 0:
+            return false
+        try:
+            self.load_state()
+        except ValueError as e:
+            self.say("state file unreadable: " + e.message())
+        if nt > 0:
+            self.terms = tabs
+            self.term_active = max(0, min(self.term_active, nt - 1))
+            self.next_tid = top + 1
+        for path in unsaved:
+            var rel = path
+            if path.starts_with(self.root + "/"):
+                rel = path.byte_slice(self.root.byte_len() + 1, path.byte_len())
+            if self.doc_index(rel) < 0:
+                self.open_file(rel, false, false)
+        self.started = true
+        self.__term_size(t)
+        self.redraw = true
+        return true
+
+    def quit_server(var self):
+        """End the session on a server of its own (Alt+Q in a remote
+        client): its terminals were closed; it ends after answering."""
+        self.__call("quit", Writer())
 
 def pane_cells(frac: float, room: int, least: int, other: int) -> int:
     """A pane's size in cells: its fraction of the room it shares with
