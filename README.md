@@ -439,7 +439,7 @@ editor), Alt+P/M/T/V/Enter (Claude Code), Ctrl+anything (shells).
 | Shift + any move | select | yes |
 | Ctrl+A | select all | yes |
 | Ctrl+C / Ctrl+X / Ctrl+V | copy / cut / paste (no selection: the whole line), with the system clipboard of the machine patedit draws on. A mouse selection is copied when the button is released, as in the terminal tabs | yes |
-| Cmd+C / Cmd+V | copy / paste with the system clipboard, in a file or a terminal tab; Cmd+V with an image on the clipboard, in a terminal tab, pastes the image's path (see [Remote files](#remote-files)). Ghostty pastes text itself when it can; when it hands Cmd+V over as a key, patedit reads the clipboard. Other Cmd keys type nothing | Ghostty only |
+| Cmd+C / Cmd+V | copy / paste with the system clipboard, in a file or a terminal tab; Cmd+V (or Ctrl+V) with an image on the clipboard, in a terminal tab, pastes the image's path (see [Remote files](#remote-files)). Ghostty pastes text itself when it can; when it hands Cmd+V over as a key, patedit reads the clipboard. Other Cmd keys type nothing | Ghostty only |
 | Ctrl+Z / Ctrl+Y | undo / redo (typing groups; a reload from disk is one step) | yes |
 | Ctrl+Shift+Z | redo | no (use Ctrl+Y) |
 | Ctrl+S | save | yes |
@@ -866,11 +866,12 @@ all belong to the machine you work on; nothing is set up for them.
   machine's clipboard (`pbcopy`; `wl-copy` or `xclip` on Linux), and
   Cmd+V pastes it, bracketed when the program asked for it. A program's
   own copy (OSC 52) is asked about first, as in a local terminal.
-- **An image.** Cmd+V in a terminal tab with an image on the clipboard
-  (a screenshot) copies it to the server as
+- **An image.** Cmd+V or Ctrl+V in a terminal tab with an image on the
+  clipboard (a screenshot) copies it to the server as
   `~/.cache/patedit/paste/<sha256>.png` and pastes that path into the
   program: Claude Code reads an image given as a path. Images there
-  older than 7 days are removed. The image is read on macOS.
+  older than 7 days are removed. The image is read on macOS. With text
+  on the clipboard, Ctrl+V goes to the program as usual.
 - **Opening a file.** A binary file opened (Enter or a double click) or
   a link to one in the Markdown preview is copied over the connection
   (512 MiB at most) to `~/Library/Caches/patedit/open/` on macOS

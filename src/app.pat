@@ -4053,6 +4053,14 @@ class App:
                         if clip != "":
                             self.terms[k].paste(clip)
                 continue
+            if e.mods == CTRL and e.key == "v" and self.clip_system:
+                # Ctrl+V is how Claude Code pastes an image: with an image on
+                # this machine's clipboard it goes over as its path on the
+                # server; otherwise Ctrl+V is the program's key
+                var png = clip_image()
+                if png != "":
+                    self.paste_image(png)
+                    continue
             if self.terms[k].exit_code >= 0 and self.lookup("terminal", e.spec()) == "term_restart":
                 self.start_term(k, self.term_rect.w, self.term_rect.h, "", false)
                 continue
