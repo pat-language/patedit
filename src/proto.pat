@@ -34,6 +34,19 @@ R, E and I share one numbered stream from the client, P and N one from
 the server: each message is resent until acknowledged, and taken once,
 in order. A state is resent as the difference from the last state
 acknowledged, so a lost difference is overtaken by the next one.
+
+A stream transport (stream.pat: ssh, a Unix socket) adds what concerns
+the connection, not the session; the endpoints (sync.pat) never see it:
+
+- `H` (either way) hello: from the client first on every connection,
+  `proto token` (its random token, the same across its reconnections);
+  the server answers `token root resumed` (its own token, the project's
+  directory, whether the client's session went on: false when it was
+  new to the server, or another client had taken it over).
+- `D` (server to client) detached: `why`; the server closes the
+  connection after it (another client attached).
+- An empty `A` is the heartbeat: each side sends a frame at least every
+  second, so a connection silent for 3 s is known dead.
 """
 
 # the terminal modes (the emulator's bits, alacritty's): part of a
@@ -62,6 +75,16 @@ K_REPLY = "P"
 K_NOTE = "N"
 K_STATE = "S"
 K_ACK = "A"
+K_HELLO = "H"
+K_BYE = "D"
+
+# the protocol's version, in a hello (a client and a server of different
+# versions do not talk)
+PROTO = "1"
+
+# patedit's version: a remote host's server binary is kept under
+# ~/.cache/patedit/<VERSION>/ (tools/release.sh checks it is the release's)
+VERSION = "0.4.0"
 
 # ---- the field encoding ---------------------------------------------------
 

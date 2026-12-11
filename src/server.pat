@@ -38,6 +38,7 @@ from proto import (
     put_hit,
 )
 from sync import Endpoint, RTO
+from stream import hello_reply, random_token
 from termproc import TermProc, any_syncing
 from textbuf import TextBuf, text_buf
 from files import stat, mkdir_p, write_atomic, is_binary
@@ -117,6 +118,14 @@ class Server:
     search_gen: the search's generation (search.pat), -1 before any.
     search_have: the matching lines published.
     search_done: whether the search ended.
+    token: this server's token (a client that reconnects knows it is
+        the same server).
+    client: the token of the client whose session this is ("" before
+        the first hello).
+    orphans: the working copies a client left (another took the session
+        over): a document opened again takes its unsaved edits.
+    quit_asked: whether the session was quit (a server of its own then
+        ends).
     """
     root: str
     ep: Endpoint = Endpoint()
@@ -134,6 +143,10 @@ class Server:
     search_gen: int = -1
     search_have: int = 0
     search_done: bool = true
+    token: str = ""
+    client: str = ""
+    orphans: list[SDoc] = []
+    quit_asked: bool = false
 
     def abs_path(self, rel: str) -> str:
         """A project file's absolute path.
@@ -171,6 +184,67 @@ class Server:
                     self.input(r)
                 case _:
                     pass
+
+    def hello(var self, content: str) -> str:
+        """A client's hello: the session goes on when it is the session's
+        client (a reconnection: what was not acknowledged is sent again
+        at once); else the client takes it over (the streams start
+        again, the states go whole, the open documents' working copies
+        wait for it to open them again).
+
+        content: the hello's fields (`proto token`).
+        returns: the answer's frame.
+        """
+        var r = Reader(content)
+        r.s()
+        var tok = r.s()
+        if tok == self.client and tok != "":
+            self.ep.rewind()
+            return hello_reply(self.token, self.root, true)
+        if self.client != "":
+            for d in self.docs:
+                if d.buf.text() != d.base:
+                    var o = SDoc(
+                        d.id,
+                        d.path,
+                        text_buf(d.buf.text()),
+                        d.version,
+                        d.base,
+                        d.stat,
+                        d.ext,
+                    )
+                    self.orphans.append(o)
+                self.ep.forget(f"doc:{d.id}")
+            self.docs = []
+        self.client = tok
+        self.watched = set()
+        self.ep.restart()
+        return hello_reply(self.token, self.root, false)
+
+    def __session(self) -> Writer:
+        """What a client attaching to a session that runs needs: the
+        terminals running, the documents with unsaved edits.
+
+        returns: `nterms (tid name kind command resume cwd shell cols rows
+            exit)* nunsaved (path)*`.
+        """
+        var w = Writer()
+        w.i(len(self.terms))
+        for p in self.terms:
+            w.i(p.tid)
+            w.s(p.name)
+            w.s(p.kind)
+            w.s(p.command)
+            w.s(p.resume)
+            w.s(p.cwd)
+            w.s(p.shell)
+            w.i(p.cols)
+            w.i(p.rows)
+            w.i(p.exit_code)
+        w.i(len(self.orphans))
+        for o in self.orphans:
+            w.s(o.path)
+        return w
 
     def step(var self, now: float) -> list[str]:
         """Look at the world: the files on disk, git, the search, the
@@ -340,9 +414,11 @@ class Server:
 
         a: `id path user preview want_baseline` (want_baseline: also the
             watcher's first text of it).
-        returns: `status text readonly stat has_baseline baseline`, the
-            status "ok", "binary" (a binary file the user opened: the
-            client hands it to an application) or "missing".
+        returns: `status text readonly stat has_baseline baseline
+            [unsaved working]`, the status "ok", "binary" (a binary file
+            the user opened: the client hands it to an application) or
+            "missing"; `unsaved` (true, or absent) with the working copy
+            a client left with unsaved edits.
         """
         var id = a.i()
         var path = a.s()
@@ -396,6 +472,15 @@ class Server:
             self.docs.append(SDoc(id, path, text_buf(lf), 0, lf, st))
             var e: dict[str, str] = {"stat": st, "ext": "0"}
             self.ep.state_known(f"doc:{id}", e)
+            # the unsaved edits a client left: the client makes them its
+            # own (one edit, so the document is unsaved and undo removes
+            # it)
+            for j in range(len(self.orphans)):
+                if self.orphans[j].path == path:
+                    w.b(true)
+                    w.s(self.orphans[j].buf.text())
+                    self.orphans.pop(j)
+                    break
         return w
 
     def __close_doc(var self, id: int):
@@ -998,6 +1083,10 @@ class Server:
                 self.__save_state(a)
             case "load_state":
                 return self.__load_state()
+            case "session":
+                return self.__session()
+            case "quit":
+                self.quit_asked = true
             case _:
                 pass
         return w
@@ -1008,7 +1097,9 @@ def new_server(root: str) -> Server:
     root: the project's directory (absolute).
     returns: the server.
     """
-    return Server(root)
+    var s = Server(root)
+    s.token = random_token()
+    return s
 
 def state_dir_of(root: str) -> str:
     """Where a project's state is kept:

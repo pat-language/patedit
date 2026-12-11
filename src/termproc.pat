@@ -6,6 +6,7 @@ The client (termtab.pat) encodes keys and mouse reports from the modes
 it is sent, and sends bytes; it draws the rows it is sent.
 """
 
+from std.process import env_var
 from agents import interactive
 from native import (
     term_spawn,
@@ -36,7 +37,8 @@ class TermProc:
     command: the command it runs ("" for the user's shell).
     resume: the command resuming it when the project reopens.
     cwd: its directory.
-    shell: the shell the command runs in, interactively ("" for /bin/sh).
+    shell: the shell the command runs in, interactively ("" for /bin/sh,
+        "$SHELL" for this machine's: a remote client's own is not).
     id: the native terminal (0 before it starts, after it is closed).
     cols: its width.
     rows: its height.
@@ -70,8 +72,12 @@ class TermProc:
         self.cols = max(2, cols)
         self.rows = max(1, rows)
         var cmd = self.resume if resuming and self.resume != "" else self.command
-        if self.shell != "":
-            cmd = interactive(cmd, self.shell)
+        var sh = self.shell
+        if sh == "$SHELL":
+            # a remote client names the server's own shell
+            sh = env_var("SHELL").unwrap_or("")
+        if sh != "":
+            cmd = interactive(cmd, sh)
         self.id = term_spawn(cmd, self.cwd, self.cols, self.rows, prelude)
         self.exit_code = -1
         self.scrolled = 0

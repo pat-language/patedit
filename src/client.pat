@@ -7,6 +7,7 @@ call here becomes frames (proto.pat) that the link (transport.pat)
 carries.
 """
 
+from std.time import perf_counter
 from proto import Writer, Reader, K_REQ, K_EDIT, K_INPUT, K_REPLY, K_NOTE
 from sync import Endpoint, RTO
 from transport import Link
@@ -14,6 +15,14 @@ from transport import Link
 # a call gives up after this many exchanges without its answer (a server
 # gone)
 CALL_TRIES = 100000
+
+# ... or after this long (seconds) on a stream, or at once while the
+# connection is down: its answer, if it comes, comes after
+CALL_WAIT = 30.0
+
+# the terminal input held while the connection is down (bytes): beyond,
+# input is refused (`refused`) rather than dropped silently
+INPUT_HOLD = 16384
 
 class Conn:
     """The client's connection to its server.
@@ -25,6 +34,9 @@ class Conn:
     notices: the notices received and not taken yet: what each is and
         its fields.
     inputs: each terminal's input count (its inputs' numbers).
+    held: the terminal input bytes typed while the connection is down.
+    refused: the terminal inputs refused since the last look (the bound
+        `INPUT_HOLD` reached).
     """
     link: Link
     ep: Endpoint = Endpoint()
@@ -32,6 +44,8 @@ class Conn:
     replies: dict[int, str] = {}
     notices: list[(str, str)] = []
     inputs: dict[int, int] = {}
+    held: int = 0
+    refused: int = 0
 
     def request(var self, op: str, args: Writer) -> int:
         """Send a request (its answer, if awaited, through `wait`).
@@ -57,9 +71,15 @@ class Conn:
             answered).
         """
         var tries = 0
+        var start = perf_counter()
         while not self.replies.contains(id) and tries < CALL_TRIES:
+            if self.link.stream():
+                if not self.link.connected() or perf_counter() - start > CALL_WAIT:
+                    break
             self.pump()
             tries += 1
+            if not self.replies.contains(id):
+                self.link.idle(10)
         match self.replies.remove(id):
             case Some(s):
                 return Reader(s)
@@ -104,6 +124,12 @@ class Conn:
         op: "bytes", "nul", "resize", "scroll", "select" or "watch".
         args: its arguments.
         """
+        if (op == "bytes" or op == "nul") and not self.link.connected():
+            var size = args.text().byte_len()
+            if self.held + size > INPUT_HOLD:
+                self.refused += 1
+                return
+            self.held += size
         var n = self.inputs.get(tid).unwrap_or(0) + 1
         self.inputs[tid] = n
         var w = Writer()
@@ -118,6 +144,11 @@ class Conn:
         number, notices queued, states copied."""
         var now = self.link.now()
         var got = self.link.exchange(self.ep.frames(now, RTO))
+        if self.link.take_resumed():
+            # a new connection: what was in flight on the old one is lost
+            self.ep.rewind()
+        if self.link.connected():
+            self.held = 0
         for f in got:
             for m in self.ep.receive(f):
                 var r = Reader(m[1])

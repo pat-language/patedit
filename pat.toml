@@ -11,13 +11,15 @@ version = "0.7.4"         # the oldest pat it supports
 [dependencies]
 patty = { github = "pat-language/patty", tag = "v0.1.0" }
 
-# the native library: tree-sitter and the highlighting glue, in C
+# the native library: tree-sitter and the highlighting glue, and the
+# remote connection's descriptors, in C
 [native]
 lib = "patedit_native"
 # tree-sitter and the grammars (tools/vendor.sh fetches them) with the
-# highlighting glue
+# highlighting glue; io.c: pipes, sockets, poll (stream.pat)
 c = [
     "native/hl.c",
+    "native/io.c",
     "native/vendor/queries.c",
     "native/vendor/tree-sitter/src/lib.c",
     "native/vendor/tree-sitter-rust/src/parser.c",

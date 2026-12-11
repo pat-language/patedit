@@ -554,6 +554,31 @@ class Endpoint:
             out.append(frame(K_ACK, w.text()))
         return out
 
+    def rewind(var self):
+        """Send again at once what is not acknowledged (a connection
+        resumed: what was in flight on the old one is lost)."""
+        for k in range(len(self.out.pending)):
+            self.out.pending[k].sent_at = -1.0
+        for name in self.states.keys():
+            self.states[name].sent_at = -1.0
+        self.inbox.fresh = true
+
+    def restart(var self):
+        """Begin a session with a new client: the streams start again from
+        1, and each state goes as a whole, as the client holds none (the
+        states keep their numbers, which only grow)."""
+        self.out = Outbox()
+        self.inbox = Inbox()
+        self.copies = {}
+        self.touched = set()
+        self.acks_due = set()
+        for name in self.states.keys():
+            self.states[name].acked = 0
+            self.states[name].base = {}
+            self.states[name].sent = {}
+            self.states[name].sent_at = -1.0
+            self.states[name].dirty = true
+
     def take_touched(var self) -> set[str]:
         """The copies changed since the last call.
 
