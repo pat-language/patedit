@@ -1,0 +1,7 @@
+[package]
+name = "patedit_latency"
+entry = "latency.pat"
+description = "patedit key-to-frame latency and full redraws"
+
+[dependencies]
+patedit = { path = "../../src" }
