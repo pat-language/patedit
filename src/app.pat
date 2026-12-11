@@ -1456,7 +1456,10 @@ class App:
                     if d.dirty():
                         dirty += 1
                 var now = perf_counter()
-                if dirty > 0 and now - self.quit_asked > 3.0:
+                if self.conn.link.stream() and not self.conn.link.connected():
+                    # the server would not hear it: the session would go on
+                    self.say("not connected: Alt+Q ends the session once reconnected")
+                elif dirty > 0 and now - self.quit_asked > 3.0:
                     self.quit_asked = now
                     self.say(f"{dirty} file(s) with unsaved changes: quit again to discard them")
                 else:

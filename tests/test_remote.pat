@@ -3,7 +3,7 @@
 in a temporary directory (attach, detach, attach again, a takeover, quit
 ending the server), and the project list."""
 
-from std.fs import read_file, write_file, exists, realpath
+from std.fs import read_file, write_file, exists, realpath, file_mode
 from std.process import run_process, env_var, set_env
 from patty.term import headless, Terminal
 from patedit.app import App, Options, new_app_on
@@ -145,7 +145,7 @@ def test_stream_through_pipes_lossy_cut_and_mended():
 def test_terminal_input_held_then_refused_past_the_bound():
     """While the link is cut, terminal input is held up to 16 KB; past
     that it is refused with a message, and what was held arrives once
-    the link is mended."""
+    the link is mended; Alt+Q waits for the connection."""
     var p = scratch([("a.txt", "a\n")])
     watch_start(p, 0)
     var a = __editor_on(p, pipe_link(p, Loss()))
@@ -166,6 +166,9 @@ def test_terminal_input_held_then_refused_past_the_bound():
     t.send_paste(big)
     frames(a, t, 2)
     assert t.screen().contains("terminal input refused"), t.screen()
+    # Alt+Q would not reach the server: refused while cut
+    a.run("quit", t)
+    assert not a.quitting
     a.conn.link.mend()
     assert __until(a, t, "held-25")
     a.close_terms()
@@ -250,6 +253,8 @@ def test_serve_attach_detach_takeover_quit():
     # the first client: a shell that prints, an unsaved edit
     var a = __editor_on(root, __attach(bin, root))
     assert exists(socket_path(root))
+    # the socket reaches a shell: the user's alone
+    assert file_mode(run_dir()).unwrap() & 0o777 == 0o700
     var pid = __server_pid(root)
     assert pid > 0 and signal_pid(pid, 0)
     var t = headless(100, 30)

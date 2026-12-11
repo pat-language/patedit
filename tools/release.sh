@@ -40,7 +40,9 @@ echo "== C sources"
 tools/vendor.sh
 
 echo "== tests"
-$PAT test 2>&1 | tail -1 | tee /dev/stderr | grep -q " 0 failed"
+# in tests/, as README's Testing says (at the root, pat test also takes
+# src/'s helpers named test_* for tests)
+(cd tests && $PAT test) 2>&1 | tail -1 | tee /dev/stderr | grep -q " 0 failed"
 
 echo "== builds"
 $PAT build --release 2>&1 | grep -v '^warning' | tail -1

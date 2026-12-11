@@ -4,7 +4,8 @@ connection runs on the server's machine.
 - `patedit --serve <dir>` holds the project (files, terminals, agents,
   state) and listens on `~/.cache/patedit/run/<key>.sock`, `<key>` the
   first 16 hex digits of the SHA-256 of the project's canonical path (a
-  socket's path is limited to about 100 bytes). It runs until the
+  socket's path is limited to about 100 bytes; the directory is the
+  user's alone, 0700, as the socket reaches a shell). It runs until the
   session is quit; a client that detaches or disconnects never ends it.
   `<key>.dir` beside the socket names the project, `<key>.pid` the
   server, `<key>.log` keeps its errors.
@@ -19,7 +20,7 @@ One client at a time: a new attach takes the session over, and the
 previous client is told it was detached.
 """
 
-from std.fs import exists, read_file, write_file, list_dir, remove, realpath, mtime
+from std.fs import exists, read_file, write_file, list_dir, remove, realpath, mtime, chmod
 from std.process import env_var, run_process
 from std.crypto import sha256_hex, encode_utf8
 from std.time import perf_counter
@@ -163,6 +164,8 @@ def serve_main(dir: str) -> int:
     if not mkdir_p(run_dir()):
         eprint("patedit: cannot make " + run_dir())
         return 1
+    # the socket gives a shell: the user's alone
+    chmod(run_dir(), 0o700)
     var key = project_key(root)
     var sock = socket_path(root)
     if sock.byte_len() > SOCKET_PATH_MAX:
@@ -180,6 +183,7 @@ def serve_main(dir: str) -> int:
             return 0
         eprint("patedit: cannot listen on " + sock)
         return 1
+    chmod(sock, 0o600)
     write_atomic(run_dir() + "/" + key + ".dir", root)
     write_atomic(run_dir() + "/" + key + ".pid", str(my_pid()))
     serve_start(root)
