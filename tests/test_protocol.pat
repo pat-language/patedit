@@ -296,6 +296,7 @@ def test_client_reaches_the_server_only_by_messages():
         "search",
         "agents",
         "ignore",
+        "serve",
     ]
     var client_side = [
         "app",
@@ -321,6 +322,8 @@ def test_client_reaches_the_server_only_by_messages():
         "client",
         "proto",
         "sync",
+        "stream",
+        "remote",
     ]
     for m in client_side:
         for i in __imports(src + m + ".pat"):
