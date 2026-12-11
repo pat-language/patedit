@@ -72,10 +72,14 @@ At each connection the client runs
 
 The split follows the code as it stands:
 
-- `textbuf`, `editview`, `highlight`, `wrap` and the drawing move to the
-  client.
-- `native` (pty, the screen emulator), `files`, `git`, `search`, `watcher`
-  and `agents` stay on the server.
+- `textbuf`, `doc`, `editview`, `highlight`, `treesit` (tree-sitter's C
+  functions), `wrap` and the drawing are the client's.
+- `native` (pty, the screen emulator, the wake descriptor), `termproc`,
+  `files`, `git`, `search`, `watcher` and `agents` are the server's
+  (`server.pat`).
+- `proto` (frames, fields, shared types), `sync` (numbered streams and
+  states) and `transport` (the link) are shared. A test reads every client
+  module's imports and fails if one reaches a server module.
 - `opener` is replaced by a message on the connection.
 
 **Local use runs both sides in one process**, joined by the same protocol in
@@ -105,21 +109,28 @@ The objects:
     modes.
   - The difference is the rows that changed. Scrollback is fetched on
     demand.
+  - Only the terminal on screen publishes its grid; the client names it with
+    a `watch` input. The others publish their title and exit status.
 - **An open document.**
   - The client's working copy is the reference while the document is open.
   - Edits go to the server as numbered operations: insert or delete at a
     version.
   - A save is "write version v".
-  - A change on disk comes back as a new base. The client reloads it when the
-    document has no unsaved edits, and otherwise asks, as patedit does today.
+  - A change on disk comes back as the state `doc:<id>`: the file's `stat`, a
+    count of outside changes and the latest outside text. The client reloads
+    it when the document has no unsaved edits, and otherwise asks, as
+    patedit does today. A save sends back only the new `stat`.
 - **The file tree, git status and search results.** The server is the
   reference. The difference is entries added, removed and changed.
 - **Input to a terminal.** Keys, paste and resize are numbered and
   acknowledged, so a key sent before a drop is delivered once.
 
-Messages are framed as length, then kind, then content. The content is pat's
-own encoding, or JSON at first. Requests that are not state (open a file,
-start a terminal, fetch scrollback) are numbered and answered by number.
+Messages are framed as length, then kind, then content. The content is a
+list of fields, each `<byte length>:<bytes>`: encoding a 50-row screen takes
+about 10 µs this way, against about 546 µs with std.json. Requests,
+edits, terminal input, replies and notices share one numbered, acknowledged
+stream per direction, resent until acknowledged; states carry their own
+numbers and are acknowledged by number.
 
 ## Connection, reconnection, persistence
 
@@ -215,7 +226,10 @@ Each stage ends with something to check.
    - The client and server split, with the protocol in memory and local use
      unchanged.
    - Check: patedit's current tests pass, and a protocol test replays a
-     session through dropped and reordered messages to the same final state.
+     session through dropped, duplicated, delayed and reordered messages to the
+     same final state. Done: 119 tests; the lossy replay (20% dropped, 10%
+     duplicated, 30% delayed) ends identical to the perfect one; typing and
+     drawing within 4% of before.
 2. **Remote over ssh.**
    - `--serve`, `--attach` and `patedit host:dir` with deployment.
    - Check: a project opened on two Linux servers from the Mac, the network
