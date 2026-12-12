@@ -303,6 +303,7 @@ def commands() -> list[Command]:
         Command("restart_term", "Restart terminal"),
         Command("close_term", "Close terminal"),
         Command("choose_theme", "Color theme (this project)"),
+        Command("tune_theme", "Tune color theme (mouse)"),
         Command("toggle_comment", "Toggle line comment"),
         Command("toggle_wrap", "Toggle word wrap (this file)"),
         Command("md_preview", "Preview (Markdown, CSV, TSV)"),
@@ -495,6 +496,7 @@ def help_contexts() -> list[(str, str)]:
         ("help", "This help (type to filter)"),
         ("terminal", "Terminals"),
         ("mouse", "Mouse"),
+        ("tuner", "Color tuner (Alt+X > Tune color theme)"),
     ]
 
 def help_notes() -> list[(str, str, str)]:
@@ -518,6 +520,14 @@ def help_notes() -> list[(str, str, str)]:
         ("mouse", "double / triple click", "a word / a line"),
         ("mouse", "wheel, Shift+wheel", "scroll; sideways"),
         ("mouse", "click a link (preview)", "opens it (OSC 8, in terminals that support it)"),
+        ("tuner", "mouse up / down", "more / less contrast (the middle row: the theme as it is)"),
+        ("tuner", "mouse left / right", "neutral / tinted surfaces (the middle column: as it is)"),
+        ("tuner", "wheel", "turn every hue by 15°"),
+        ("tuner", "click", "freeze / unfreeze the position"),
+        ("tuner", "Up / Down, Left / Right", "contrast, tint (as the mouse; for terminals without mouse motion)"),
+        ("tuner", "PageUp / PageDown", "turn the hues (as the wheel)"),
+        ("tuner", "Enter", "name the theme and save it to the user's theme file"),
+        ("tuner", "Esc", "back to the theme from before tuning"),
     ]
 
 def key_label(k: str) -> str:

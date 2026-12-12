@@ -310,6 +310,7 @@ def test_client_reaches_the_server_only_by_messages():
         "keys",
         "theme",
         "themes",
+        "tune",
         "gitpanel",
         "help",
         "mdrender",

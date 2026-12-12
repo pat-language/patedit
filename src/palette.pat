@@ -17,7 +17,8 @@ class Palette:
 
     open: whether it shows.
     mode: "files", "commands", "themes", "terminals", or a prompt (no
-        list): "goto" (a line number), "new_file" or "new_folder" (a path).
+        list): "goto" (a line number), "new_file" or "new_folder" (a path),
+        "tune_name" (the name of a tuned theme).
     query: the text typed.
     sel: the selected item.
     scroll: the first item shown.
@@ -53,9 +54,14 @@ class Palette:
     def prompt(self) -> bool:
         """Whether the palette is a prompt: a field and no list.
 
-        returns: true for "goto", "new_file" and "new_folder".
+        returns: true for "goto", "new_file", "new_folder" and "tune_name".
         """
-        return self.mode == "goto" or self.mode == "new_file" or self.mode == "new_folder"
+        return (
+            self.mode == "goto"
+            or self.mode == "new_file"
+            or self.mode == "new_folder"
+            or self.mode == "tune_name"
+        )
 
     def close(var self):
         """Close the palette."""
@@ -128,13 +134,15 @@ class Palette:
                 title = "New file: its path in the project, Enter makes it"
             case "new_folder":
                 title = "New folder: its path in the project, Enter makes it"
+            case "tune_name":
+                title = "Tuned theme: its name, Enter saves it, Esc goes on tuning"
             case _:
                 pass
         with a = t.at(r):
             t.fill(Style(-1, th.panel, 0))
         with b = t.block(title, rect = r, focused = true):
             t.set_focus("palette.input")
-            var ph = "type to filter" if not self.prompt() else ("line number" if self.mode == "goto" else "path")
+            var ph = "type to filter" if not self.prompt() else ("line number" if self.mode == "goto" else ("name" if self.mode == "tune_name" else "path"))
             self.query = t.input("palette.input", self.query, placeholder = ph)
             if self.prompt():
                 return self.query != before

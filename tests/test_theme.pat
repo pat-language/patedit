@@ -3,11 +3,23 @@ palette's live preview (Enter keeps, Esc goes back), the theme kept in
 the project's state, the colors reaching the screen; the project's name
 in the status bar."""
 
-from std.fs import read_file
+from std.fs import read_file, write_file
 from patty.term import headless
-from patedit.theme import all_themes, default_theme, theme_named
+from patedit.theme import (
+    all_themes,
+    default_theme,
+    theme_named,
+    parse_theme,
+    parse_user_themes,
+    merge_themes,
+    themes_file,
+    theme_row,
+    load_themes,
+)
+from patedit.files import mkdir_p
 from patedit.themes import theme_rows
-from util import scratch, editor, frames, state_of
+from patty.style import rgb
+from util import scratch, editor, frames, state_of, sandbox
 
 def test_theme_table():
     """Every row of the table parses: more than 30 themes, distinct names,
@@ -30,6 +42,81 @@ def test_theme_table():
     assert theme_named("Dracula").is_some()
     assert theme_named("Solarized Light").is_some()
     assert theme_named("no such theme").is_none()
+
+def test_every_row_has_40_colors():
+    """Every built-in row parses into 7 interface, 10 syntax and 16
+    terminal colors, its group is dark, light or dim, and writing it back
+    gives the row; each group has themes."""
+    var groups: dict[str, int] = {}
+    for r in theme_rows():
+        var th = parse_theme(r).unwrap()
+        assert th.group == "dark" or th.group == "light" or th.group == "dim"
+        assert th.dark == (th.group == "dark")
+        assert len(th.syntax) + len(th.ansi) == 26
+        assert len(r.split("|")[2].trim().split(" ")) == 7
+        assert theme_row(th) == r
+        groups[th.group] = groups.get(th.group).unwrap_or(0) + 1
+    print(groups)
+    assert groups["dark"] >= 30
+    assert groups["light"] >= 15
+    assert groups["dim"] >= 4
+
+def test_user_theme_rows():
+    """A user's file: a comment and blank lines skipped, a malformed row
+    reported with its line number, a row of a built-in's name replacing
+    it in place, a new one added after the built-in ones; both marked."""
+    var drac = theme_row(theme_named("Dracula").unwrap()).replace("282a36", "101010")
+    var mine = theme_row(theme_named("Nord").unwrap()).replace("Nord|", "Mine|")
+    var text = (
+        "# my themes\n\n"
+        + drac
+        + "\nBroken|dark|000000\n"
+        + mine
+        + "\n"
+        + mine.replace("Mine|dark|", "Bad|grey|")
+        + "\n"
+    )
+    var got = parse_user_themes(text)
+    assert got[1] == [4, 6]
+    assert len(got[0]) == 2
+    var ts = merge_themes(all_themes(), got[0])
+    assert len(ts) == len(all_themes()) + 1
+    assert ts[0].name == "Dracula" and ts[0].user and ts[0].bg == rgb(16, 16, 16)
+    assert ts[len(ts) - 1].name == "Mine" and ts[len(ts) - 1].user
+    assert not ts[1].user
+
+def test_user_theme_file_in_editor():
+    """The file under $XDG_CONFIG_HOME is read at start: a malformed line
+    is said once in the status bar, the editor starts; the palette marks
+    the user's themes with `*` and the file is read again when it opens."""
+    var root = scratch([("a.txt", "x\n")])
+    sandbox()
+    var path = themes_file()
+    assert path.ends_with("/config/patedit/themes")
+    var parts = path.split("/")
+    mkdir_p("/".join(parts[0:len(parts) - 1]))
+    var mine = theme_row(theme_named("Nord").unwrap()).replace("Nord|", "Mine|")
+    write_file(path, "# mine\n" + mine + "\nnot a row\n")
+    var a = editor(root)
+    var t = headless(120, 20)
+    frames(a, t)
+    var last = t.screen().split("\n")[19]
+    print(last)
+    assert last.contains("line 3 skipped")
+    assert a.set_theme("Mine", false)
+    a.run("choose_theme", t)
+    frames(a, t)
+    assert t.screen().contains("Mine *")
+    # added while running: listed when the palette opens again
+    write_file(path, mine + "\n" + mine.replace("Mine|", "Other|") + "\n")
+    t.send("esc")
+    frames(a, t)
+    a.run("choose_theme", t)
+    frames(a, t)
+    t.send_text("other")
+    frames(a, t)
+    assert t.screen().contains("Other *")
+    assert a.theme.name == "Other"
 
 def test_default_theme_from_path():
     """A project without a chosen theme gets a dark one picked by a hash of

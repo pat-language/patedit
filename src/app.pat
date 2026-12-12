@@ -40,7 +40,16 @@ from editview import draw_doc, hit, ensure_parsed, ensure_marks, gutter_width, s
 from highlight import Lexer, lexer_for, lang_of, comment_prefix
 from palette import Palette
 from keys import Binding, bindings, commands, key_for
-from theme import Theme, all_themes, theme_named, default_theme
+from theme import (
+    Theme,
+    all_themes,
+    default_theme,
+    load_themes,
+    find_theme,
+    themes_file,
+    add_user_theme,
+)
+from tune import tune, contrast_ratio, group_of, HUE_STEP
 from proto import (
     Writer,
     Reader,
@@ -273,7 +282,21 @@ class App:
     from its path, and not saved).
     theme_kept: the theme before the palette's preview (Esc goes back to
     it).
-    colors_set: the theme the terminals' colors were last set for.
+    colors_set: the theme the terminals' colors were last set for ("":
+    set them again).
+    themes: the themes the palette lists: the built-in ones and the
+    user's file's (read at start and when the palette lists them).
+    themes_bad: the user's file's malformed lines last reported.
+    tuning: whether the color tuner is on.
+    tune_base: the theme it started from.
+    tune_before_chosen: whether that theme was the project's chosen one.
+    tune_contrast: the tuner's contrast (-1 to 1).
+    tune_tint: its tint (-1 to 1).
+    tune_hue: its hue turn, in steps.
+    tune_frozen: whether a click froze the position (the mouse's moves
+    are then ignored).
+    tune_time: the seconds spent computing tuned themes.
+    tune_count: how many were computed.
     git: the Git tab.
     next_tid: the next terminal tab's number on the connection.
     watching: the terminal whose screen the server sends (0: none).
@@ -376,6 +399,17 @@ class App:
     theme_chosen: bool = false
     theme_kept: str = ""
     colors_set: str = ""
+    themes: list[Theme] = []
+    themes_bad: str = ""
+    tuning: bool = false
+    tune_base: Theme = default_theme("")
+    tune_before_chosen: bool = false
+    tune_contrast: float = 0.0
+    tune_tint: float = 0.0
+    tune_hue: int = 0
+    tune_frozen: bool = false
+    tune_time: float = 0.0
+    tune_count: int = 0
     git: GitPanel = GitPanel()
     next_tid: int = 1
     watching: int = 0
@@ -1507,7 +1541,10 @@ class App:
                 else:
                     self.palette.close()
                     self.help.show()
+            case "tune_theme":
+                self.tune_start(t)
             case "choose_theme":
+                self.reload_themes()
                 self.theme_kept = self.theme.name
                 self.palette.show("themes")
                 self.__filter_palette()
@@ -1521,6 +1558,7 @@ class App:
                 var msg = "follow mode " + ("on" if self.follow else "off")
                 self.say(msg)
             case "quit":
+                self.tune_stop(t, true)
                 var dirty = 0
                 for d in self.docs:
                     if d.dirty():
@@ -1925,10 +1963,10 @@ class App:
                 values.append("run:" + q)
                 hints.append("typed")
         elif self.palette.mode == "themes":
-            for th in all_themes():
-                names.append(th.name)
+            for th in self.themes:
+                names.append(th.name + (" *" if th.user else ""))
                 values.append(th.name)
-                var h = "dark" if th.dark else "light"
+                var h = th.group + (", yours" if th.user else "")
                 if th.name == self.theme_kept:
                     h = "● " + h
                 hints.append(h)
@@ -1950,6 +1988,9 @@ class App:
         self.palette.close()
         if mode == "new_file" or mode == "new_folder":
             self.make_path(q, mode == "new_folder")
+            return
+        if mode == "tune_name":
+            self.tune_save(t, q)
             return
         if mode == "goto":
             match q.trim().parse_int():
@@ -2582,7 +2623,9 @@ class App:
         chosen: whether it becomes the project's (saved with the state).
         returns: whether a theme of that name exists.
         """
-        match theme_named(name):
+        if len(self.themes) == 0:
+            self.themes = all_themes()
+        match find_theme(self.themes, name):
             case Some(th):
                 self.theme = th
                 if chosen:
@@ -2613,6 +2656,212 @@ class App:
             a.i(c)
         self.__send("colors", a)
 
+    def reload_themes(var self):
+        """Read the themes again (the built-in ones and the user's file),
+        the shown theme taken from them again (a row of the file may have
+        changed it); a malformed line is reported in the status bar once."""
+        var got = load_themes()
+        self.themes = got[0].clone()
+        var bad: list[str] = []
+        for n in got[1]:
+            bad.append(str(n))
+        var said = ", ".join(bad)
+        if said != "" and said != self.themes_bad:
+            var what = "line " if len(bad) == 1 else "lines "
+            self.say(themes_file() + ": " + what + said + " skipped (not a theme row)")
+        self.themes_bad = said
+        if not self.tuning:
+            match find_theme(self.themes, self.theme.name):
+                case Some(th):
+                    self.theme = th
+                    self.colors_set = ""
+                case None:
+                    pass
+
+    # ---- the color tuner ------------------------------------------------
+
+    def tune_start(var self, t: var Terminal):
+        """Turn the color tuner on, from the theme shown: the mouse's moves
+        are reported while it is on.
+
+        t: the terminal patedit draws on.
+        """
+        if self.tuning:
+            return
+        self.tuning = true
+        self.tune_base = self.theme.clone()
+        self.tune_before_chosen = self.theme_chosen
+        self.tune_contrast = 0.0
+        self.tune_tint = 0.0
+        self.tune_hue = 0
+        self.tune_frozen = false
+        self.tune_time = 0.0
+        self.tune_count = 0
+        # any-motion reports (SGR is on already); patty's mouse_motion
+        # does this from its next release
+        t.pending.append("\x1b[?1003h")
+        self.redraw = true
+
+    def tune_stop(var self, t: var Terminal, restore: bool):
+        """Turn the color tuner off.
+
+        t: the terminal patedit draws on.
+        restore: whether the theme from before tuning comes back.
+        """
+        if not self.tuning:
+            return
+        self.tuning = false
+        t.pending.append("\x1b[?1003l")
+        if restore:
+            self.theme = self.tune_base.clone()
+            self.theme_chosen = self.tune_before_chosen
+            self.__theme_changed()
+
+    def __theme_changed(var self):
+        """The shown theme's colors changed under the same name: the
+        screen's scheme and the previews are made again."""
+        self.colors_set = ""
+        self.md = {}
+        self.redraw = true
+
+    def tune_apply(var self):
+        """Show the tuner's setting: the theme computed from its base (the
+        time it takes is added up)."""
+        var t0 = perf_counter()
+        var th = tune(self.tune_base, self.tune_contrast, self.tune_tint, self.tune_hue)
+        self.tune_time += perf_counter() - t0
+        self.tune_count += 1
+        self.theme = th
+        self.__theme_changed()
+
+    def tune_at(var self, x: int, y: int, w: int, h: int):
+        """Set the tuner's contrast and tint from a place on the screen:
+        the top row most contrast, the bottom least, the left column
+        neutral surfaces, the right tinted; the middle the theme as it is.
+
+        x: the column.
+        y: the row.
+        w: the screen's width.
+        h: its height.
+        """
+        self.tune_tint = __axis(x, w)
+        self.tune_contrast = -__axis(y, h)
+
+    def __tune_step(var self, dc: float, dt: float, dh: int):
+        """Move the tuner's setting by steps (the keys).
+
+        dc: the contrast's change.
+        dt: the tint's change.
+        dh: the hue's, in steps.
+        """
+        self.tune_contrast = min(1.0, max(-1.0, self.tune_contrast + dc))
+        self.tune_tint = min(1.0, max(-1.0, self.tune_tint + dt))
+        self.tune_hue += dh
+
+    def tune_frame(var self, t: var Terminal):
+        """The tuner's input this frame: of the mouse's moves only the
+        last counts (they come faster than frames); the wheel and
+        PageUp/PageDown turn the hues, the arrows step as the mouse moves,
+        a click freezes or unfreezes, Enter asks for a name, Esc goes back.
+        Every mouse event and key is the tuner's while it is on.
+
+        t: the terminal patedit draws on.
+        """
+        var before = (self.tune_contrast, self.tune_tint, self.tune_hue)
+        var sw = t.size()[0]
+        var sh = t.size()[1]
+        var last = (-1, -1)
+        for e in t.take_events("mouse"):
+            if e.button == "wheel_up" and e.action == "press":
+                self.tune_hue += 1
+            elif e.button == "wheel_down" and e.action == "press":
+                self.tune_hue -= 1
+            elif e.button == "left" and e.action == "press":
+                self.tune_frozen = not self.tune_frozen
+                self.redraw = true
+                if not self.tune_frozen:
+                    last = (e.x, e.y)
+            elif e.action == "move" or e.action == "drag":
+                if not self.tune_frozen:
+                    last = (e.x, e.y)
+        if last[0] >= 0:
+            self.tune_at(last[0], last[1], sw, sh)
+        for e in t.take_events("key"):
+            if e.action == "release":
+                continue
+            match e.spec():
+                case "up":
+                    self.__tune_step(0.1, 0.0, 0)
+                case "down":
+                    self.__tune_step(-0.1, 0.0, 0)
+                case "left":
+                    self.__tune_step(0.0, -0.1, 0)
+                case "right":
+                    self.__tune_step(0.0, 0.1, 0)
+                case "pageup":
+                    self.__tune_step(0.0, 0.0, 1)
+                case "pagedown":
+                    self.__tune_step(0.0, 0.0, -1)
+                case "enter":
+                    self.palette.show("tune_name")
+                    self.palette.query = self.tune_base.name + " tuned"
+                    # the field's cursor at the end of the name (it keeps
+                    # its place from the palette's last use otherwise)
+                    t.state["palette.input.cur"] = 1000000
+                    self.redraw = true
+                case "esc":
+                    self.tune_stop(t, true)
+                    self.say("tuning cancelled: " + self.theme.name)
+                    return
+                case _:
+                    pass
+        if (self.tune_contrast, self.tune_tint, self.tune_hue) != before:
+            self.tune_apply()
+            # this frame is drawn in the new colors
+            self.apply_theme(t)
+
+    def tune_save(var self, t: var Terminal, name: str):
+        """Save the tuned theme under a name: its row appended to the
+        user's theme file, the themes read again, the theme chosen for the
+        project; the tuner ends.
+
+        t: the terminal patedit draws on.
+        name: the name typed (`|` taken out).
+        """
+        var n = name.replace("|", " ").trim()
+        if n == "":
+            n = self.tune_base.name + " tuned"
+        var th = self.theme.clone()
+        th.name = n
+        th.group = group_of(th.bg)
+        th.dark = th.group == "dark"
+        var why = add_user_theme(themes_file(), th)
+        self.tune_stop(t, false)
+        if why != "":
+            self.say("theme not saved: " + why)
+            return
+        self.reload_themes()
+        self.set_theme(n, true)
+        self.__theme_changed()
+        self.say("theme saved: " + n + " (" + themes_file() + ")")
+        self.save_state()
+
+    def tune_status(self) -> str:
+        """The status bar's text while tuning.
+
+        returns: the text.
+        """
+        var c = int(self.tune_contrast * 100.0)
+        var k = int(self.tune_tint * 100.0)
+        var h = self.tune_hue * HUE_STEP
+        var r = contrast_ratio(self.theme.fg, self.theme.bg)
+        return (
+            f" TUNING {self.tune_base.name}  contrast {__signed(c)}%  tint {__signed(k)}%  hue {__signed(h)}°"
+            + f"  text {r:.1f}:1"
+            + ("  [frozen]" if self.tune_frozen else "")
+            + "  mouse/arrows shape, wheel/PgUp/PgDn hue, click freezes, Enter saves, Esc cancels "
+        )
+
     # ---- the frame ------------------------------------------------------
 
     def frame(var self, t: var Terminal):
@@ -2642,7 +2891,15 @@ class App:
             if b.context == "global":
                 while t.key(b.key):
                     self.run(b.command, t)
-        if not self.palette.open and not self.help.open and not self.agent_form.open:
+        if (
+            self.tuning
+            and not self.palette.open
+            and not self.help.open
+            and not self.agent_form.open
+        ):
+            # the tuner takes the mouse and the keys
+            self.tune_frame(t)
+        elif not self.palette.open and not self.help.open and not self.agent_form.open:
             # the focused pane's keys, before anything is drawn
             match self.focus:
                 case "main":
@@ -4155,6 +4412,13 @@ class App:
                     t.fill(Style(th.bg, th.yellow(), 0))
                     t.put(0, 0, truncate(self.__clip_question(), row.w), Style(th.bg, th.yellow(), BOLD))
             return
+        if self.tuning:
+            with a = t.column():
+                var row = t.region()
+                with b = t.at(row):
+                    t.fill(Style(th.on_accent(), th.accent, 0))
+                    t.put(0, 0, truncate(self.tune_status(), row.w), Style(th.on_accent(), th.accent, BOLD))
+            return
         with a = t.column():
             var row = t.region()
             with b = t.at(row):
@@ -4656,6 +4920,30 @@ def doc_command(d: var Doc, cmd: str, page: int, ro: bool, comment: str):
                 case _:
                     pass
 
+def __axis(p: int, n: int) -> float:
+    """A place along the screen as -1 to 1: the first cell -1, the last
+    1, the middle cell (both middle cells of an even length) 0.
+
+    p: the place.
+    n: the length.
+    returns: the value.
+    """
+    if n <= 1:
+        return 0.0
+    var mid = float(n - 1) / 2.0
+    var d = float(p) - mid
+    if d <= 0.5 and d >= -0.5:
+        return 0.0
+    return min(1.0, max(-1.0, d / mid))
+
+def __signed(n: int) -> str:
+    """A number with its sign.
+
+    n: the number.
+    returns: "+3", "-3", "0".
+    """
+    return f"+{n}" if n > 0 else str(n)
+
 def new_app(root: str, opts: own Options) -> App:
     """The editor for a project, its server in this process.
 
@@ -4676,6 +4964,7 @@ def new_app_on(root: str, opts: own Options, link: own Link) -> App:
     var a = App(root, opts, Conn(link))
     a.table = bindings()
     a.theme = default_theme(root)
+    a.reload_themes()
     a.lexers["diff"] = lexer_for("diff")
     a.lexers["csv"] = lexer_for("csv")
     a.lexers["tsv"] = lexer_for("tsv")

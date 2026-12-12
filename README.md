@@ -375,12 +375,77 @@ indexes above 15 or as true colors are shown as given.
 
 | | themes |
 |---|---|
-| dark | Dracula, Solarized Dark, Gruvbox Dark, Nord, Tokyo Night, Tokyo Night Storm, Tokyo Night Moon, Catppuccin Frappe, Catppuccin Macchiato, Catppuccin Mocha, One Dark, Monokai, Everforest Dark, Rose Pine, Rose Pine Moon, Kanagawa Wave, Kanagawa Dragon, Ayu Dark, Ayu Mirage, GitHub Dark, Material, Material Palenight |
-| light | Solarized Light, Gruvbox Light, Tokyo Night Day, Catppuccin Latte, One Light, Everforest Light, Rose Pine Dawn, Kanagawa Lotus, Ayu Light, GitHub Light |
+| dark | Dracula, Solarized Dark, Gruvbox Dark, Nord, Tokyo Night, Tokyo Night Storm, Tokyo Night Moon, Catppuccin Frappe, Catppuccin Macchiato, Catppuccin Mocha, One Dark, Monokai, Everforest Dark, Rose Pine, Rose Pine Moon, Kanagawa Wave, Kanagawa Dragon, Ayu Dark, Ayu Mirage, GitHub Dark, Material, Material Palenight, Nightfox, Carbonfox, Duskfox, Nordfox, Terafox, Night Owl, Oxocarbon, Sonokai, Gruvbox Material Dark, GitHub Dark Dimmed, Iceberg, Horizon, Poimandres, Moonlight, Zenburn, Tomorrow Night |
+| light | Solarized Light, Gruvbox Light, Catppuccin Latte, One Light, Everforest Light, Rose Pine Dawn, Kanagawa Lotus, Ayu Light, GitHub Light, Dayfox, Dawnfox, Light Owl, Iceberg Light, Tomorrow, PaperColor Light, Gruvbox Material Light, Flexoki Light, Alabaster, Melange Light |
+| dim | Tokyo Night Day, Seoul256 Light 252, Seoul256 Light 253, Gruvbox Material Light Soft, Everforest Light Soft |
+
+*Dim* themes are light themes on a darker background (about `#c8` to
+`#e0`), easy on the eyes in a dim room; a program asking for the colors
+(OSC 11) is told the real background, so it picks its light look.
 
 They are one table, `src/themes.pat`: a row per theme with its
 interface colors (background, text, panel, cursor line, selection,
 muted, accent), ten syntax colors and the terminal's 16 colors, in hex.
+Every value is a published one from the theme's own sources (its
+palette file, its official terminal, vim or VS Code port), and the
+table's docstring says which; a role a source leaves out is a shade of
+the theme's own colors, said there too.
+
+### Your own themes
+
+`$XDG_CONFIG_HOME/patedit/themes` (else `~/.config/patedit/themes`)
+holds rows of the same form, one per line:
+
+```
+# name|group|bg fg panel line sel muted accent|10 syntax colors|16 terminal colors
+My Nord|dark|2e3440 d8dee9 3b4252 3b4252 434c5e 616e88 88c0d0|81a1c1 a3be8c 616e88 b48ead 88c0d0 8fbcbb 81a1c1 d08770 d08770 d8dee9|3b4252 bf616a a3be8c ebcb8b 81a1c1 b48ead 88c0d0 e5e9f0 4c566a bf616a a3be8c ebcb8b 81a1c1 b48ead 8fbcbb eceff4
+```
+
+The group is `dark`, `light` or `dim`; `#` starts a comment line, blank
+lines are skipped. A row named as a built-in theme replaces it; the
+others are added after the built-in ones. The palette marks your themes
+with `*`. A malformed row is skipped and reported once in the status
+bar with its line number; the editor starts all the same. The file is
+read at start and again each time the theme palette opens.
+
+The file is read on the machine that draws the screen: with a remote
+project (`patedit host:dir`) that is the client, your own machine
+(REMOTE.md: the client draws, and the theme is applied there; the
+server is only told the colors, to answer the programs that ask).
+
+### The tuner: shaping a theme with the mouse
+
+Alt+X > *Tune color theme (mouse)* starts from the current theme and
+previews each change at once on the whole screen, terminals included.
+The middle of the screen is the theme as it is.
+
+- **Up and down: contrast.** The top row gives the most contrast, the
+  bottom row the least: the lightness gap between the background and
+  panels on one side and the text, syntax and terminal colors on the
+  other grows or shrinks, each color keeping its hue.
+- **Left and right: tint.** At the left the background, panels, cursor
+  line and selection go neutral grey; toward the right they take more
+  and more of the theme's main hue (the accent's). Syntax colors keep
+  their hues; their chroma follows the tint.
+- **Wheel: hue.** Each notch turns every hue by 15°.
+
+The work is done in OKLCH, so lightness, and with it contrast, stays
+independent of hue and tint; a color outside sRGB loses chroma until it
+fits. The status bar shows the base theme, the contrast, the tint and
+the hue turn, the text/background contrast ratio, and the keys:
+
+| key | |
+|---|---|
+| mouse, or the arrows | contrast (up/down) and tint (left/right); the arrows step by 10%, for terminals without mouse motion (mosh) |
+| wheel, or PageUp/PageDown | turn the hues by 15° |
+| click | freeze / unfreeze the position |
+| Enter | ask for a name (`<base> tuned` by default), append the row to your theme file, select it for the project |
+| Esc | back to the theme from before tuning |
+
+Following the mouse needs its moves reported without a button held
+(any-motion, `?1003h`, with SGR `?1006h`): patedit turns it on only
+while tuning. Each frame takes the last of the moves that came, so a
+fast mouse costs one recoloring per frame.
 
 ## Keys
 
