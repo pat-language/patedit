@@ -2697,9 +2697,9 @@ class App:
         self.tune_frozen = false
         self.tune_time = 0.0
         self.tune_count = 0
-        # any-motion reports (SGR is on already); patty's mouse_motion
-        # does this from its next release
-        t.pending.append("\x1b[?1003h")
+        # any-motion reports (SGR is on already), turned off by the
+        # terminal's restore sequence too
+        t.mouse_motion(true)
         self.redraw = true
 
     def tune_stop(var self, t: var Terminal, restore: bool):
@@ -2711,7 +2711,7 @@ class App:
         if not self.tuning:
             return
         self.tuning = false
-        t.pending.append("\x1b[?1003l")
+        t.mouse_motion(false)
         if restore:
             self.theme = self.tune_base.clone()
             self.theme_chosen = self.tune_before_chosen

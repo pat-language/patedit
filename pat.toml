@@ -9,7 +9,7 @@ commit = "96f17a4"
 version = "0.7.4"         # the oldest pat it supports
 
 [dependencies]
-patty = { github = "pat-language/patty", tag = "v0.1.0" }
+patty = { github = "pat-language/patty", tag = "v0.1.1" }
 
 # the native library: tree-sitter and the highlighting glue, and the
 # remote connection's descriptors, in C
