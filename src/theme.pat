@@ -5,13 +5,44 @@ per line; a row named as a built-in theme replaces it).
 
 Each project has its own: the one chosen in the palette (kept in its
 state file), else one derived from a hash of its path among the dark
-themes, so different projects look different from the start.
+themes of `DEFAULT_POOL`, so different projects look different from the
+start; that list is frozen, so themes added later leave every project's
+default as it was.
 """
 
 from std.fs import read_file, write_file, exists, makedirs
 from std.process import env_var
 from patty.style import Style, rgb, BOLD, ITALIC, UNDERLINE
 from themes import theme_rows
+
+# the themes a project without a chosen one gets one of, by a hash of its
+# path: the 22 dark themes of the table when the default was introduced,
+# frozen, so that a theme added to the table never changes the look of an
+# existing project (its colors are how it is told apart)
+DEFAULT_POOL = [
+    "Dracula",
+    "Solarized Dark",
+    "Gruvbox Dark",
+    "Nord",
+    "Tokyo Night",
+    "Tokyo Night Storm",
+    "Tokyo Night Moon",
+    "Catppuccin Frappe",
+    "Catppuccin Macchiato",
+    "Catppuccin Mocha",
+    "One Dark",
+    "Monokai",
+    "Everforest Dark",
+    "Rose Pine",
+    "Rose Pine Moon",
+    "Kanagawa Wave",
+    "Kanagawa Dragon",
+    "Ayu Dark",
+    "Ayu Mirage",
+    "GitHub Dark",
+    "Material",
+    "Material Palenight",
+]
 
 # the syntax colors a CSV file's columns cycle through: keyword, string,
 # constant, function, type, operator, builtin, attribute
@@ -412,14 +443,10 @@ def path_hash(s: str) -> int:
     return h
 
 def default_theme(root: str) -> Theme:
-    """The theme of a project without a chosen one: a dark theme picked by
-    a hash of its path.
+    """The theme of a project without a chosen one: a theme of
+    `DEFAULT_POOL` picked by a hash of its path.
 
     root: the project's directory.
     returns: the theme.
     """
-    var dark: list[Theme] = []
-    for t in all_themes():
-        if t.dark:
-            dark.append(t.clone())
-    return dark[path_hash(root) % len(dark)].clone()
+    return theme_named(DEFAULT_POOL[path_hash(root) % len(DEFAULT_POOL)]).unwrap_or(all_themes()[0])

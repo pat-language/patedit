@@ -132,6 +132,20 @@ def test_default_theme_from_path():
     print(f"{len(seen)} themes for 40 paths")
     assert len(seen) >= 10
 
+def test_default_theme_is_stable():
+    """A project keeps the default theme it had before themes were added:
+    these paths gave these themes with the 22 dark themes of the first
+    table, and still do."""
+    var want = [
+        ("/home/someone/projects/p0", "GitHub Dark"),
+        ("/home/someone/projects/p1", "Material"),
+        ("/Users/me/devel/pat", "Ayu Dark"),
+        ("/srv/work/app", "Tokyo Night Moon"),
+        ("", "Catppuccin Frappe"),
+    ]
+    for w in want:
+        assert default_theme(w[0]).name == w[1], w[0]
+
 def test_status_bar_project_name():
     """The status bar starts with the project's name on the theme's accent."""
     var root = scratch([("a.txt", "x\n")])

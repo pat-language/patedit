@@ -51,7 +51,11 @@ attributes and properties uncolored by design, so they are its text
 color; seoul256 and Melange have no property color (the text color).
 Zenburn's published terminal list lacks a bright green and ends with an
 extra `ffcfaf`: its bright green is the normal green, the extra entry is
-dropped. Tomorrow's iTerm2 port repeats the normal colors as the bright
+dropped. PaperColor's visual background `0087af` is made for its light
+visual text; with the editor's text kept on a selection it would not
+read (2.4:1), so its selection is the palette's own light blue
+`afd7ff` (its folded background, xterm 153; 6.5:1 with its text).
+Tomorrow's iTerm2 port repeats the normal colors as the bright
 ones, with black and white `000000` and `ffffff`, as published.
 
 A row is five fields separated by `|`:
@@ -126,7 +130,7 @@ def theme_rows() -> list[str]:
         "Light Owl|light|fbfbfb 403f53 f0f0f0 f0f0f0 e0e0e0 90a7b2 2aa298|994cc3 4876d6 989fb1 aa0982 4876d6 111111 0c969b 4876d6 4876d6 0c969b|403f53 de3d3b 08916a e0af02 288ed7 d6438a 2aa298 93a1a1 403f53 de3d3b 08916a daaa01 288ed7 d6438a 2aa298 93a1a1",
         "Iceberg Light|light|e8e9ec 33374c cad0de dcdfe7 c9cdd7 8389a3 2d539e|2d539e 3f83a6 8389a3 7759b4 2d539e 2d539e 2d539e 668e3d 668e3d 3f83a6|dcdfe7 cc517a 668e3d c57339 2d539e 7759b4 3f83a6 33374c 8389a3 cc3768 598030 b6662d 22478e 6845ad 327698 262a3f",
         "Tomorrow|light|ffffff 4d4d4c efefef efefef d6d6d6 8e908c 4271ae|8959a8 718c00 8e908c f5871f 4271ae eab700 3e999f f5871f 4271ae c82829|000000 c82829 718c00 eab700 4271ae 8959a8 3e999f ffffff 000000 c82829 718c00 eab700 4271ae 8959a8 3e999f ffffff",
-        "PaperColor Light|light|eeeeee 444444 d0d0d0 e4e4e4 0087af b2b2b2 005f87|005faf 5f8700 878787 d75f00 444444 d70087 0087af 008700 005faf 005f87|eeeeee af0000 008700 5f8700 0087af 878787 005f87 444444 bcbcbc d70000 d70087 8700af d75f00 d75f00 005faf 005f87",
+        "PaperColor Light|light|eeeeee 444444 d0d0d0 e4e4e4 afd7ff b2b2b2 005f87|005faf 5f8700 878787 d75f00 444444 d70087 0087af 008700 005faf 005f87|eeeeee af0000 008700 5f8700 0087af 878787 005f87 444444 bcbcbc d70000 d70087 8700af d75f00 d75f00 005faf 005f87",
         "Gruvbox Material Light|light|fbf1c7 654735 f2e5bc f4e8be eee0b7 a89984 6c782e|c14a4a 4c7a5d 928374 945e80 6c782e b47109 c35e0a 945e80 945e80 45707a|ddccab c14a4a 6c782e b47109 45707a 945e80 4c7a5d 654735 ddccab c14a4a 6c782e b47109 45707a 945e80 4c7a5d 654735",
         "Flexoki Light|light|fffcf0 100f0f f2f0e5 f2f0e5 dad8ce b7b5ac 24837b|66800b 24837b 6f6e69 bc5215 bc5215 ad8301 6f6e69 af3029 205ea6 205ea6|100f0f d14d41 879a39 d0a215 4385be ce5d97 3aa99f fffcf0 6f6e69 af3029 66800b ad8301 205ea6 a02f6f 24837b f2f0e5",
         "Alabaster|light|f7f7f7 000000 f0f0f0 f0f0f0 bfdbfe 777777 007acc|000000 448c27 aa3731 7a3e9d 325cc0 325cc0 777777 000000 000000 000000|000000 aa3731 448c27 cb9000 325cc0 7a3e9d 0083b2 bbbbbb 777777 f05050 60cb00 ffbc5d 007acc e64ce6 00aacb ffffff",
