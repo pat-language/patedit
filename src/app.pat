@@ -1650,7 +1650,8 @@ class App:
                 if self.term_active < len(self.terms):
                     var k = self.term_active
                     var sz = self.__term_size(t)
-                    self.start_term(k, sz[0], sz[1], "", false)
+                    # the tab's session exists: a restart resumes it
+                    self.start_term(k, sz[0], sz[1], "", true)
             case "close_term":
                 var k = self.term_active
                 self.close_term(k)
@@ -4319,7 +4320,9 @@ class App:
                     self.paste_image(png)
                     continue
             if self.terms[k].exit_code >= 0 and self.lookup("terminal", e.spec()) == "term_restart":
-                self.start_term(k, self.term_rect.w, self.term_rect.h, "", false)
+                # its session exists: Claude Code refuses a second
+                # --session-id for it, so a restart runs the resume command
+                self.start_term(k, self.term_rect.w, self.term_rect.h, "", true)
                 continue
             self.terms[k].key(e)
         for e in t.take_events("paste"):
