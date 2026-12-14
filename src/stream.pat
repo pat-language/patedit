@@ -12,7 +12,9 @@ and stdout of a child (`ssh host patedit --attach dir`, or a local
   again after a growing delay (0.5 s, doubled, at most 5 s; at once after
   the machine slept). A reader task takes what arrives and wakes the
   editor's loop.
-- The descriptors, processes and sockets are native/io.c's.
+- The descriptors and sockets are native/io.c's; the command's process
+  is std.process's (its Files own the pipes, read here through their
+  descriptors).
 
 Neither side's session (sync.pat's endpoints) knows of reconnections:
 the port says when a connection resumed, and the endpoint then sends
@@ -22,7 +24,19 @@ again at once what was not acknowledged.
 from std.sync import Arc, Mutex, Atomic
 from std.time import perf_counter, time_ns
 from std.crypto import random_bytes
-from proto import Writer, Reader, frame, unframe, split_frames, raw_slice, K_ACK, K_HELLO, K_BYE, PROTO
+from std.process import start_process, Process
+from proto import (
+    Writer,
+    Reader,
+    frame,
+    unframe,
+    split_frames,
+    raw_slice,
+    K_ACK,
+    K_HELLO,
+    K_BYE,
+    PROTO,
+)
 
 extern "C":
     fn pe_poll(fds: ptr[int], events: ptr[int], n: int, timeout_ms: int) -> int
@@ -43,8 +57,6 @@ extern "C":
     fn pe_pread(fd: int, buf: ptr[uint8], n: int, off: int) -> int
     fn pe_pwrite(fd: int, s: str, start: int, n: int, off: int) -> int
     fn pe_regular_size(path: str) -> int
-    fn __c_pat_proc_spawn(args: str, cwd: str, env: str, out: ptr[int]) -> int
-    fn __c_pat_proc_poll(pid: int) -> int
 
 # poll's bits (the same on Linux and macOS)
 POLL_IN = 1
@@ -311,32 +323,6 @@ def regular_size(path: str) -> int:
         return pe_regular_size(path)
     return -1
 
-def spawn_piped(argv: list[str]) -> (int, int, int, int):
-    """Start a program, its stdin, stdout and stderr on pipes (the
-    program found on PATH when its name has no slash).
-
-    argv: the program and its arguments.
-    returns: its pid, the write end of its stdin, the read ends of its
-        stdout and of its stderr (a pid of 0 when it did not start).
-    """
-    var out = (0, -1, -1, -1)
-    unsafe:
-        var o: ptr[int] = alloc(4)
-        if __c_pat_proc_spawn("\x1f".join(argv), "", "", o) == 0:
-            out = (o[0], o[1], o[2], o[3])
-        o.free()
-    return out
-
-def reaped(pid: int) -> bool:
-    """Collect a child that ended, without waiting.
-
-    pid: the child.
-    returns: whether it ended (and was collected).
-    """
-    unsafe:
-        return __c_pat_proc_poll(pid) != -2
-    return true
-
 def random_token() -> str:
     """A random token (16 hex digits).
 
@@ -528,10 +514,13 @@ def __read_loop(
     stop: Atomic,
     wake: Atomic,
     note: int,
+    owned: bool,
+    done: Atomic,
 ):
     """A connection's reading task: what arrives goes to the inbox (and
     the loop is woken) until the end of the stream or `stop`; the
-    descriptors are closed after.
+    descriptors are closed after when the task owns them, and `done` is
+    set once it no longer uses them.
 
     fd: the stream read.
     efd: the child's stderr (-1: none): its last lines say why a
@@ -542,13 +531,17 @@ def __read_loop(
     stop: set by the port to end the task.
     wake: the editor's wake descriptor (-1: none).
     note: the port's own wake pipe (its blocking waits).
+    owned: whether the task closes the descriptors (a command's are its
+        Process's Files', closed by them).
+    done: set when the task ends.
     """
     var e = efd
     while stop.load() == 0:
         var r = fd_poll([fd, e], [POLL_IN, POLL_IN], 200)
         if e >= 0 and r[1] != 0:
             if not __take_err(e, errs):
-                fd_close(e)
+                if owned:
+                    fd_close(e)
                 e = -1
         if r[0] != 0:
             var got = fd_read(fd, 65536)
@@ -566,8 +559,10 @@ def __read_loop(
                 __wake(wake.load())
                 __wake(note)
                 break
-    fd_close(fd)
-    fd_close(e)
+    if owned:
+        fd_close(fd)
+        fd_close(e)
+    done.store(1)
 
 def __take_err(e: int, errs: Arc[Mutex[list[str]]]) -> bool:
     """Read a command's stderr into the last bytes kept.
@@ -585,6 +580,31 @@ def __take_err(e: int, errs: Arc[Mutex[list[str]]]) -> bool:
         return true
     return got[0] == -1
 
+class Child:
+    """A command the port started.
+
+    proc: its process (its Files own the pipes the port writes and its
+        reading task reads: they stay open as long as it is kept).
+    done: set when the reading task no longer uses the pipes (set from
+        the start when no task reads them).
+    """
+    proc: Process
+    done: Atomic
+
+    def ended(var self) -> bool:
+        """Whether the command can be let go: the reading task ended,
+        and the process too (collected, without waiting).
+
+        returns: whether both did.
+        """
+        if self.done.load() == 0:
+            return false
+        match self.proc.poll():
+            case Some(_):
+                return true
+            case None:
+                return false
+
 class Port:
     """The client's end of a stream connection.
 
@@ -598,7 +618,8 @@ class Port:
         the user is no longer there to answer ssh (its BatchMode).
     wire: the connection's bytes.
     pid: the command's process (0: none).
-    zombies: commands stopped and not collected yet.
+    child: the command (none for descriptors given).
+    zombies: commands stopped and not let go yet (`Child.ended`).
     inbox: what the reading task received.
     errs: the command's stderr, as the reading task received it.
     eof: set by the reading task at the end of the stream.
@@ -631,7 +652,8 @@ class Port:
     batch: list[str] = []
     wire: Wire = Wire()
     pid: int = 0
-    zombies: list[int] = []
+    child: list[Child] = []
+    zombies: list[Child] = []
     inbox: Arc[Mutex[list[str]]] = Arc(Mutex([]))
     errs: Arc[Mutex[list[str]]] = Arc(Mutex([]))
     eof: Atomic = Atomic(0)
@@ -662,20 +684,33 @@ class Port:
         """
         self.wake.store(fd)
 
-    def adopt(var self, rfd: int, wfd: int, efd: int, pid: int, now: float):
-        """Take a new connection's descriptors and say hello.
+    def adopt(var self, rfd: int, wfd: int, efd: int, now: float):
+        """Take a new connection's descriptors (the port's to close) and
+        say hello.
+
+        rfd: the stream read.
+        wfd: the stream written.
+        efd: a stderr to read (-1: none).
+        now: the time.
+        """
+        self.pid = 0
+        self.__attach(rfd, wfd, efd, Atomic(0), true, now)
+
+    def __attach(var self, rfd: int, wfd: int, efd: int, done: Atomic, owned: bool, now: float):
+        """Start a connection on descriptors and say hello.
 
         rfd: the stream read.
         wfd: the stream written.
         efd: the command's stderr (-1: none).
-        pid: the command (0: none).
+        done: set when the reading task ends.
+        owned: whether the port closes the descriptors (else they are
+            the command's Files', closed by them).
         now: the time.
         """
         fd_nonblock(wfd)
         self.wire = Wire()
         self.wire.wfd = wfd
         self.wire.last_rx = now
-        self.pid = pid
         self.dialed_at = now
         self.phase = "dialing"
         if self.threaded:
@@ -689,11 +724,15 @@ class Port:
             self.errs = Arc(Mutex([]))
             self.eof = Atomic(0)
             self.stop = Atomic(0)
-            (spawn __read_loop(rfd, efd, self.inbox.clone(), self.errs.clone(), self.eof.clone(), self.stop.clone(), self.wake.clone(), self.note_w)).detach()
+            (spawn __read_loop(rfd, efd, self.inbox.clone(), self.errs.clone(), self.eof.clone(), self.stop.clone(), self.wake.clone(), self.note_w, owned, done.clone())).detach()
         else:
             fd_nonblock(rfd)
             self.wire.rfd = rfd
-            fd_close(efd)
+            done.store(1)
+            if owned:
+                fd_close(efd)
+            elif len(self.child) > 0:
+                self.child[0].proc.stderr.close()
         self.wire.send(hello_frame(self.token), now)
         self.wire.flush()
 
@@ -710,11 +749,17 @@ class Port:
             a.extend(self.batch.clone())
             a.extend(argv[1:len(argv)])
             argv = a
-        var c = spawn_piped(argv)
-        if c[0] == 0:
-            self.__down(now, "cannot start " + argv[0])
-            return
-        self.adopt(c[2], c[1], c[3], c[0], now)
+        match start_process(argv):
+            case Err(_):
+                self.__down(now, "cannot start " + argv[0])
+            case Ok(p):
+                var rfd = p.stdout.fileno()
+                var wfd = p.stdin.fileno()
+                var efd = p.stderr.fileno()
+                var done = Atomic(0)
+                self.pid = p.pid
+                self.child.append(Child(move p, done.clone()))
+                self.__attach(rfd, wfd, efd, done, false, now)
 
     def __stderr(self) -> str:
         """The last line the command wrote on its stderr.
@@ -735,17 +780,28 @@ class Port:
         """End the connection: the reading task told to stop, the command
         stopped (collected later)."""
         self.stop.store(1)
-        if self.threaded:
+        if len(self.child) > 0:
+            # the pipes are the command's Files': its stdin closed now,
+            # the rest once the reading task let go of them
+            match self.child.pop():
+                case Some(c):
+                    c.proc.stdin.close()
+                    if not self.threaded:
+                        c.proc.stdout.close()
+                    # SIGKILL: a command stopped (or stuck on a dead
+                    # network) takes no other
+                    c.proc.kill()
+                    self.zombies.append(move c)
+                case None:
+                    pass
+            self.wire.rfd = -1
+            self.wire.wfd = -1
+            self.pid = 0
+        elif self.threaded:
             fd_close(self.wire.wfd)
             self.wire.wfd = -1
         else:
             self.wire.close()
-        if self.pid > 0:
-            # SIGKILL: a command stopped (or stuck on a dead network)
-            # takes no other
-            signal_pid(self.pid, 9)
-            self.zombies.append(self.pid)
-            self.pid = 0
 
     def __down(var self, now: float, why: str):
         """The connection is down: hang up, try again after the delay.
@@ -837,7 +893,7 @@ class Port:
             else:
                 self.wire.read_now()
         for k in range(len(self.zombies) - 1, -1, -1):
-            if reaped(self.zombies[k]):
+            if self.zombies[k].ended():
                 self.zombies.pop(k)
         if self.phase == "down" and len(self.argv) > 0 and now >= self.next_try:
             self.dial(now)
@@ -938,8 +994,15 @@ class Port:
         """End the connection for good (the client leaves)."""
         if self.phase != "gone":
             self.gone("closed")
-        for z in self.zombies:
-            reaped(z)
+        # the reading tasks end within their poll's timeout: the pipes
+        # are closed (with the port) only once they let go of them
+        var t0 = perf_counter()
+        for k in range(len(self.zombies)):
+            while self.zombies[k].done.load() == 0 and perf_counter() - t0 < 2.0:
+                fd_poll([], [], 5)
+        for k in range(len(self.zombies) - 1, -1, -1):
+            if self.zombies[k].ended():
+                self.zombies.pop(k)
 
 def new_port(argv: list[str], label: str) -> Port:
     """A port reaching its server through a command.

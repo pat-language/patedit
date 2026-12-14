@@ -239,7 +239,7 @@ class Link:
             return
         var up = make_pipe()
         var down = make_pipe()
-        self.ports[0].adopt(down[0], up[1], -1, 0, self.now())
+        self.ports[0].adopt(down[0], up[1], -1, self.now())
         var w = Wire()
         w.rfd = up[0]
         w.wfd = down[1]
