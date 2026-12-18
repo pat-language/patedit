@@ -293,8 +293,6 @@ class App:
     tune_contrast: the tuner's contrast (-1 to 1).
     tune_tint: its tint (-1 to 1).
     tune_hue: its hue turn, in steps.
-    tune_frozen: whether a click froze the position (the mouse's moves
-    are then ignored).
     tune_time: the seconds spent computing tuned themes.
     tune_count: how many were computed.
     git: the Git tab.
@@ -407,7 +405,6 @@ class App:
     tune_contrast: float = 0.0
     tune_tint: float = 0.0
     tune_hue: int = 0
-    tune_frozen: bool = false
     tune_time: float = 0.0
     tune_count: int = 0
     git: GitPanel = GitPanel()
@@ -2682,8 +2679,9 @@ class App:
     # ---- the color tuner ------------------------------------------------
 
     def tune_start(var self, t: var Terminal):
-        """Turn the color tuner on, from the theme shown: the mouse's moves
-        are reported while it is on.
+        """Turn the color tuner on, from the theme shown: the mouse sets it
+        while the left button is held (button-event tracking, mode 1002, on
+        all the time; the terminal's any-motion mode stays untouched).
 
         t: the terminal patedit draws on.
         """
@@ -2695,12 +2693,8 @@ class App:
         self.tune_contrast = 0.0
         self.tune_tint = 0.0
         self.tune_hue = 0
-        self.tune_frozen = false
         self.tune_time = 0.0
         self.tune_count = 0
-        # any-motion reports (SGR is on already), turned off by the
-        # terminal's restore sequence too
-        t.mouse_motion(true)
         self.redraw = true
 
     def tune_stop(var self, t: var Terminal, restore: bool):
@@ -2712,7 +2706,6 @@ class App:
         if not self.tuning:
             return
         self.tuning = false
-        t.mouse_motion(false)
         if restore:
             self.theme = self.tune_base.clone()
             self.theme_chosen = self.tune_before_chosen
@@ -2760,10 +2753,11 @@ class App:
         self.tune_hue += dh
 
     def tune_frame(var self, t: var Terminal):
-        """The tuner's input this frame: of the mouse's moves only the
-        last counts (they come faster than frames); the wheel and
-        PageUp/PageDown turn the hues, the arrows step as the mouse moves,
-        a click freezes or unfreezes, Enter asks for a name, Esc goes back.
+        """The tuner's input this frame: a press of the left button and the
+        drags that follow set the position, of which only the last counts
+        (they come faster than frames); the release leaves it there. The
+        wheel and PageUp/PageDown turn the hues, the arrows step as the
+        mouse does, Enter asks for a name, Esc goes back.
         Every mouse event and key is the tuner's while it is on.
 
         t: the terminal patedit draws on.
@@ -2777,14 +2771,8 @@ class App:
                 self.tune_hue += 1
             elif e.button == "wheel_down" and e.action == "press":
                 self.tune_hue -= 1
-            elif e.button == "left" and e.action == "press":
-                self.tune_frozen = not self.tune_frozen
-                self.redraw = true
-                if not self.tune_frozen:
-                    last = (e.x, e.y)
-            elif e.action == "move" or e.action == "drag":
-                if not self.tune_frozen:
-                    last = (e.x, e.y)
+            elif e.button == "left" and (e.action == "press" or e.action == "drag"):
+                last = (e.x, e.y)
         if last[0] >= 0:
             self.tune_at(last[0], last[1], sw, sh)
         for e in t.take_events("key"):
@@ -2859,8 +2847,7 @@ class App:
         return (
             f" TUNING {self.tune_base.name}  contrast {__signed(c)}%  tint {__signed(k)}%  hue {__signed(h)}°"
             + f"  text {r:.1f}:1"
-            + ("  [frozen]" if self.tune_frozen else "")
-            + "  mouse/arrows shape, wheel/PgUp/PgDn hue, click freezes, Enter saves, Esc cancels "
+            + "  drag/arrows shape, wheel/PgUp/PgDn hue, Enter saves, Esc cancels "
         )
 
     # ---- the frame ------------------------------------------------------

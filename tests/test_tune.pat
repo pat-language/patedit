@@ -151,20 +151,27 @@ def test_tuner_in_editor() throws ValueError:
     t.send("enter")
     frames(a, t)
     assert a.tuning
-    assert escaped(t.take_output()).contains("[?1003h")
+    # the terminal's any-motion mode is left alone: a press and its drags
+    # set the position
+    assert not escaped(t.take_output()).contains("[?1003")
     assert t.screen().split("\n")[24].contains("TUNING Nord")
-    t.send_mouse("move", "none", 40, 12)
+    t.send_mouse("move", "none", 0, 0)
     frames(a, t)
     assert __colors(a.theme) == __colors(base)
-    t.send_mouse("move", "none", 0, 0)
+    t.send_mouse("press", "left", 40, 12)
+    frames(a, t)
+    assert __colors(a.theme) == __colors(base)
+    t.send_mouse("drag", "left", 0, 0)
     frames(a, t)
     assert contrast_ratio(a.theme.fg, a.theme.bg) > contrast_ratio(base.fg, base.bg)
     assert to_lch(a.theme.bg).c < 0.01
     assert t.colors[1] == a.theme.bg
-    # many moves in one frame: the last counts
-    t.send_mouse("move", "none", 0, 0)
-    t.send_mouse("move", "none", 10, 3)
-    t.send_mouse("move", "none", 80, 24)
+    # many drags in one frame: the last counts; the release keeps it
+    t.send_mouse("drag", "left", 0, 0)
+    t.send_mouse("drag", "left", 10, 3)
+    t.send_mouse("drag", "left", 80, 24)
+    t.send_mouse("release", "left", 80, 24)
+    t.send_mouse("move", "none", 3, 3)
     frames(a, t)
     assert a.tune_tint == 1.0 and a.tune_contrast == -1.0
     # the wheel
@@ -172,13 +179,6 @@ def test_tuner_in_editor() throws ValueError:
     frames(a, t)
     assert a.tune_hue == 1
     assert t.screen().split("\n")[24].contains("hue +15°")
-    # a click freezes: moves are ignored
-    t.send_mouse("press", "left", 40, 12)
-    t.send_mouse("release", "left", 40, 12)
-    t.send_mouse("move", "none", 3, 3)
-    frames(a, t)
-    assert a.tune_frozen and a.tune_tint == 1.0
-    assert t.screen().contains("[frozen]")
     # the keys
     t.send("left")
     t.send("up")
@@ -190,7 +190,7 @@ def test_tuner_in_editor() throws ValueError:
     frames(a, t)
     assert not a.tuning
     assert __colors(a.theme) == __colors(base)
-    assert escaped(t.take_output()).contains("[?1003l")
+    assert not escaped(t.take_output()).contains("[?1003")
     # again, saved under a name (the palette used before with a
     # shorter text: the cursor still goes to the end of the name)
     a.run("choose_theme", t)

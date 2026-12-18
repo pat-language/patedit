@@ -419,6 +419,9 @@ Alt+X > *Tune color theme (mouse)* starts from the current theme and
 previews each change at once on the whole screen, terminals included.
 The middle of the screen is the theme as it is.
 
+Hold the left button and move: the place under the pointer sets the
+contrast and the tint, and releasing the button keeps them.
+
 - **Up and down: contrast.** The top row gives the most contrast, the
   bottom row the least: the lightness gap between the background and
   panels on one side and the text, syntax and terminal colors on the
@@ -436,16 +439,17 @@ the hue turn, the text/background contrast ratio, and the keys:
 
 | key | |
 |---|---|
-| mouse, or the arrows | contrast (up/down) and tint (left/right); the arrows step by 10%, for terminals without mouse motion (mosh) |
+| drag, or the arrows | contrast (up/down) and tint (left/right); the arrows step by 10% |
 | wheel, or PageUp/PageDown | turn the hues by 15° |
-| click | freeze / unfreeze the position |
 | Enter | ask for a name (`<base> tuned` by default), append the row to your theme file, select it for the project |
 | Esc | back to the theme from before tuning |
 
-Following the mouse needs its moves reported without a button held
-(any-motion, `?1003h`, with SGR `?1006h`): patedit turns it on only
-while tuning. Each frame takes the last of the moves that came, so a
-fast mouse costs one recoloring per frame.
+The tuner reads the drags that button-event tracking (`?1002h`, on all
+the time) reports. It leaves the terminal's any-motion mode (`?1003h`)
+alone: switching that mode off is known to leave Ghostty 1.4 reporting
+each press at the previous one's place, until it is restarted. Each
+frame takes the last of the drags that came, so a fast mouse costs one
+recoloring per frame.
 
 ## Keys
 
