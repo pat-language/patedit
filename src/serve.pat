@@ -37,7 +37,6 @@ from stream import (
     connect_unix,
     accept_unix,
     exe_path,
-    ignore_sigpipe,
     detach_session,
     my_pid,
     bye_frame,
@@ -155,7 +154,6 @@ def serve_main(dir: str) -> int:
     dir: the project's directory.
     returns: the exit status (0: quit, or a server already runs).
     """
-    ignore_sigpipe()
     detach_session()
     var root = realpath(expand_home(dir)).unwrap_or("")
     if root == "":
@@ -352,7 +350,6 @@ def attach_main(dir: str) -> int:
     dir: the project's directory (`~` is the home directory).
     returns: the exit status (2: no such directory, 1: no server).
     """
-    ignore_sigpipe()
     var root = realpath(expand_home(dir)).unwrap_or("")
     if root == "":
         eprint("patedit: no such directory: " + dir)

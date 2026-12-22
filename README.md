@@ -1088,10 +1088,9 @@ On an M-series Mac it walks /opt/homebrew (3 350 files, a 233-line
 | `src/watcher.pat`, `src/ignore.pat` | the project scan every second on a pool task (files, empty folders, changes, first-seen texts); git's ignore rules |
 | `src/proto.pat`, `src/sync.pat` | the protocol's frames and fields; each end's numbered stream and states (sync.pat) |
 | `src/server.pat`, `src/client.pat` | the server's side (files, terminals, git, search, the state file) and the client's end of the connection |
-| `src/transport.pat`, `src/stream.pat` | what carries the frames: the server in the process (local use), or a stream over ssh with its reconnection (stream.pat: descriptors, the hello, the heartbeat) |
+| `src/transport.pat`, `src/stream.pat` | what carries the frames: the server in the process (local use), or a stream over ssh with its reconnection (stream.pat: descriptors over std.process, the hello, the heartbeat) |
 | `src/serve.pat` | `--serve`, `--attach` and `--list`: a project's server in a process of its own, on a Unix socket |
 | `src/remote.pat` | `host:dir` on the client: deployment, the connection's command, the project list |
-| `native/io.c` | the descriptors, sockets, processes and files at an offset stream.pat uses |
 | `native/mac.c` | the macOS clipboard's image (AppKit's NSPasteboard, through the Objective-C runtime) and the quarantine mark |
 | `src/native.pat` | the terminals: a `patty.vt` emulator and a `std.pty` pty per tab, a pool task reading each program's output for the loop; the wake descriptor |
 | `native/hl.c`, `native/vendor/` | the highlighting in C over tree-sitter (its sources fetched by `tools/vendor.sh`) |

@@ -12,8 +12,8 @@ and stdout of a child (`ssh host patedit --attach dir`, or a local
   again after a growing delay (0.5 s, doubled, at most 5 s; at once after
   the machine slept). A reader task takes what arrives and wakes the
   editor's loop.
-- The descriptors and sockets are native/io.c's; the command's process
-  is std.process's (its Files own the pipes, read here through their
+- The descriptors and sockets are std.process's raw ones, the command's
+  process too (its Files own the pipes, read here through their
   descriptors).
 
 Neither side's session (sync.pat's endpoints) knows of reconnections:
@@ -24,7 +24,28 @@ again at once what was not acknowledged.
 from std.sync import Arc, Mutex, Atomic
 from std.time import perf_counter, time_ns
 from std.crypto import random_bytes
-from std.process import start_process, Process
+from std.fs import is_file, file_size
+from std.process import (
+    start_process,
+    Process,
+    poll_fds,
+    read_fd_bytes,
+    write_fd,
+    set_blocking,
+    pipe,
+    close_fd,
+    open_fd,
+    read_at,
+    write_at,
+    listen_unix_fd,
+    connect_unix_fd,
+    accept_fd,
+    getpid,
+    setsid,
+    signal_process,
+    process_exists,
+)
+from std.process import exe_path as std_exe_path
 from proto import (
     Writer,
     Reader,
@@ -38,32 +59,9 @@ from proto import (
     PROTO,
 )
 
-extern "C":
-    fn pe_poll(fds: ptr[int], events: ptr[int], n: int, timeout_ms: int) -> int
-    fn pe_read(fd: int, buf: ptr[uint8], n: int) -> int
-    fn pe_write(fd: int, s: str, off: int, n: int) -> int
-    fn pe_nonblock(fd: int) -> int
-    fn pe_pipe(out: ptr[int]) -> int
-    fn pe_close(fd: int) -> int
-    fn pe_listen_unix(path: str) -> int
-    fn pe_connect_unix(path: str) -> int
-    fn pe_accept(fd: int) -> int
-    fn pe_exe_path(buf: ptr[uint8], n: int) -> int
-    fn pe_ignore_sigpipe() -> int
-    fn pe_detach() -> int
-    fn pe_kill(pid: int, sig: int) -> int
-    fn pe_getpid() -> int
-    fn pe_open_file(path: str, how: int) -> int
-    fn pe_pread(fd: int, buf: ptr[uint8], n: int, off: int) -> int
-    fn pe_pwrite(fd: int, s: str, start: int, n: int, off: int) -> int
-    fn pe_regular_size(path: str) -> int
-
-# poll's bits (the same on Linux and macOS)
+# poll's ways (fd_poll): read, write
 POLL_IN = 1
 POLL_OUT = 4
-POLL_ERR = 8
-POLL_HUP = 16
-POLL_NVAL = 32
 
 # a frame is sent at least this often (seconds): the heartbeat
 BEAT = 1.0
@@ -85,29 +83,67 @@ SLEPT = 5.0
 # the heartbeat: an empty acknowledgement (sync.pat takes it as nothing)
 HEARTBEAT = "1:A"
 
-# ---- descriptors ------------------------------------------------------
+# ---- descriptors (std.process's) --------------------------------------
+
+def raw_str(b: list[uint8]) -> str:
+    """Bytes as a text, as they are (a frame may be cut anywhere, even
+    inside a character: the text is whole only frame by frame).
+
+    b: the bytes.
+    returns: the text.
+    """
+    var n = len(b)
+    if n == 0:
+        return ""
+    var s = ""
+    unsafe:
+        var buf: ptr[uint8] = alloc(n)
+        for k in range(n):
+            buf[k] = b[k]
+        s = __str_make(buf, n)
+        buf.free()
+    return s
+
+def raw_bytes(s: str) -> list[uint8]:
+    """A text's bytes, as they are.
+
+    s: the text.
+    returns: the bytes.
+    """
+    var out: list[uint8] = []
+    for k in range(s.byte_len()):
+        out.append(s.byte(k))
+    return out
 
 def fd_poll(fds: list[int], events: list[int], timeout_ms: int) -> list[int]:
-    """Wait until some descriptors are ready (16 at most).
+    """Wait until some descriptors are ready.
 
     fds: the descriptors (a negative one is left out).
     events: what is awaited of each: POLL_IN, POLL_OUT.
     timeout_ms: the longest wait (0: none, -1: no limit).
-    returns: what happened to each (POLL_ bits; 0: nothing).
+    returns: for each, whether it is ready (1, an error or a hangup
+        included; 0: not).
     """
-    var n = min(len(fds), 16)
+    var rd: list[int] = []
+    var wr: list[int] = []
+    for k in range(len(fds)):
+        if events[k] == POLL_OUT:
+            wr.append(fds[k])
+        else:
+            rd.append(fds[k])
+    var timeout = -1.0 if timeout_ms < 0 else float(timeout_ms) / 1000.0
     var out: list[int] = []
-    unsafe:
-        var f: ptr[int] = alloc(16)
-        var e: ptr[int] = alloc(16)
-        for k in range(n):
-            f[k] = fds[k]
-            e[k] = events[k]
-        pe_poll(f, e, n, timeout_ms)
-        for k in range(n):
-            out.append(e[k])
-        f.free()
-        e.free()
+    match poll_fds(rd, wr, timeout):
+        case Ok(ready):
+            for k in range(len(fds)):
+                var hit = (
+                    fds[k] >= 0
+                    and (fds[k] in ready[1] if events[k] == POLL_OUT else fds[k] in ready[0])
+                )
+                out.append(1 if hit else 0)
+        case Err(_):
+            for k in range(len(fds)):
+                out.append(0)
     return out
 
 def fd_read(fd: int, most: int) -> (int, str):
@@ -116,18 +152,17 @@ def fd_read(fd: int, most: int) -> (int, str):
     fd: the descriptor.
     most: the most bytes to read.
     returns: the count (0 at the end, -1 when nothing is there yet, -2
-        on an error) and the bytes (a frame may be cut anywhere, even
-        inside a character: the text is whole only frame by frame).
+        on an error) and the bytes (`raw_str`).
     """
-    var got = 0
-    var s = ""
-    unsafe:
-        var buf: ptr[uint8] = alloc(most)
-        got = pe_read(fd, buf, most)
-        if got > 0:
-            s = __str_make(buf, got)
-        buf.free()
-    return (got, s)
+    match read_fd_bytes(fd, most):
+        case Ok(got):
+            match got:
+                case Some(b):
+                    return (len(b), raw_str(b))
+                case None:
+                    return (-1, "")
+        case Err(_):
+            return (-2, "")
 
 def fd_write(fd: int, s: str, off: int) -> int:
     """Write the bytes of a text from an offset, as many as fit.
@@ -138,12 +173,13 @@ def fd_write(fd: int, s: str, off: int) -> int:
     returns: how many were written (0: the descriptor is full), -1 when
         the other end is gone.
     """
-    var n = s.byte_len() - off
-    if n <= 0:
+    if s.byte_len() - off <= 0:
         return 0
-    unsafe:
-        return pe_write(fd, s, off, n)
-    return -1
+    match write_fd(fd, s, off):
+        case Ok(n):
+            return n.unwrap_or(0)
+        case Err(_):
+            return -1
 
 def fd_close(fd: int):
     """Close a descriptor (none when negative).
@@ -151,16 +187,14 @@ def fd_close(fd: int):
     fd: the descriptor.
     """
     if fd >= 0:
-        unsafe:
-            pe_close(fd)
+        close_fd(fd).unwrap_or(none)
 
 def fd_nonblock(fd: int):
-    """Make a descriptor non-blocking (and closed on exec).
+    """Make a descriptor non-blocking.
 
     fd: the descriptor.
     """
-    unsafe:
-        pe_nonblock(fd)
+    set_blocking(fd, false).unwrap_or(none)
 
 def make_pipe() -> (int, int):
     """A pipe (closed on exec).
@@ -168,35 +202,27 @@ def make_pipe() -> (int, int):
     returns: its read end and its write end (-1, -1 when it cannot be
         made).
     """
-    var r = -1
-    var w = -1
-    unsafe:
-        var p: ptr[int] = alloc(2)
-        if pe_pipe(p) == 0:
-            r = p[0]
-            w = p[1]
-        p.free()
-    return (r, w)
+    match pipe():
+        case Ok(p):
+            return p
+        case Err(_):
+            return (-1, -1)
 
 def listen_unix(path: str) -> int:
     """Listen on a Unix socket (non-blocking).
 
     path: the socket's path (it must not exist).
-    returns: the descriptor, or -errno.
+    returns: the descriptor, or -1.
     """
-    unsafe:
-        return pe_listen_unix(path)
-    return -1
+    return listen_unix_fd(path).unwrap_or(-1)
 
 def connect_unix(path: str) -> int:
     """Connect to a Unix socket.
 
     path: the socket's path.
-    returns: the descriptor (blocking), or -errno (no server there).
+    returns: the descriptor (blocking), or -1 (no server there).
     """
-    unsafe:
-        return pe_connect_unix(path)
-    return -1
+    return connect_unix_fd(path).unwrap_or(-1)
 
 def accept_unix(fd: int) -> int:
     """Take a waiting connection of a listening socket.
@@ -204,39 +230,32 @@ def accept_unix(fd: int) -> int:
     fd: the listening socket.
     returns: the connection (non-blocking), -1 when none waits.
     """
-    unsafe:
-        return pe_accept(fd)
-    return -1
+    match accept_fd(fd):
+        case Ok(c):
+            match c:
+                case Some(cfd):
+                    fd_nonblock(cfd)
+                    return cfd
+                case None:
+                    return -1
+        case Err(_):
+            return -1
 
 def exe_path() -> str:
     """This program's absolute path.
 
     returns: it ("" when unknown).
     """
-    var s = ""
-    unsafe:
-        var buf: ptr[uint8] = alloc(4096)
-        var n = pe_exe_path(buf, 4096)
-        if n > 0:
-            s = __str_make(buf, n)
-        buf.free()
-    return s
-
-def ignore_sigpipe():
-    """A write to a closed pipe or socket is an error, not the program's
-    end."""
-    unsafe:
-        pe_ignore_sigpipe()
+    return std_exe_path().unwrap_or("")
 
 def detach_session() -> bool:
-    """Leave the session and process group this process was started in,
-    deaf to SIGHUP (a server outlives what started it).
+    """Leave the session and process group this process was started in
+    (a server outlives what started it: the hangup of its terminal no
+    longer reaches it).
 
     returns: whether it left.
     """
-    unsafe:
-        return pe_detach() == 0
-    return false
+    return setsid().is_ok()
 
 def signal_pid(pid: int, sig: int) -> bool:
     """Send a signal to a process (0: only see whether it exists).
@@ -247,18 +266,16 @@ def signal_pid(pid: int, sig: int) -> bool:
     """
     if pid <= 0:
         return false
-    unsafe:
-        return pe_kill(pid, sig) == 0
-    return false
+    if sig == 0:
+        return process_exists(pid)
+    return signal_process(pid, sig).is_ok()
 
 def my_pid() -> int:
     """This process's id.
 
     returns: it.
     """
-    unsafe:
-        return pe_getpid()
-    return 0
+    return getpid()
 
 # ---- files read and written at an offset (the transfers) -------------
 
@@ -274,11 +291,14 @@ def file_open(path: str, how: int) -> int:
     path: the file.
     how: FILE_READ, FILE_NEW (an existing file is an error) or
         FILE_WRITE.
-    returns: the descriptor, or -errno.
+    returns: the descriptor, or -1.
     """
-    unsafe:
-        return pe_open_file(path, how)
-    return -1
+    var r = open_fd(path, "r")
+    if how == FILE_NEW:
+        r = open_fd(path, "x", 0o600, false)
+    elif how == FILE_WRITE:
+        r = open_fd(path, "r+", 0o600, false)
+    return r.unwrap_or(-1)
 
 def file_read_at(fd: int, off: int, most: int) -> (int, str):
     """Read a file's bytes at an offset.
@@ -286,18 +306,14 @@ def file_read_at(fd: int, off: int, most: int) -> (int, str):
     fd: the descriptor.
     off: the offset.
     most: the most bytes to read.
-    returns: the count (0 at the end, -errno on an error) and the bytes
-        (any bytes: the text is not UTF-8 checked).
+    returns: the count (0 at the end, -1 on an error) and the bytes
+        (`raw_str`: any bytes, not UTF-8 checked).
     """
-    var got = 0
-    var s = ""
-    unsafe:
-        var buf: ptr[uint8] = alloc(max(1, most))
-        got = pe_pread(fd, buf, most, off)
-        if got > 0:
-            s = __str_make(buf, got)
-        buf.free()
-    return (got, s)
+    match read_at(fd, off, max(1, most)):
+        case Ok(b):
+            return (len(b), raw_str(b))
+        case Err(_):
+            return (-1, "")
 
 def file_write_at(fd: int, s: str, off: int) -> int:
     """Write all of a text's bytes at an offset in a file.
@@ -305,13 +321,11 @@ def file_write_at(fd: int, s: str, off: int) -> int:
     fd: the descriptor.
     s: the bytes.
     off: the offset.
-    returns: 0, or -errno.
+    returns: 0, or -1.
     """
     if s.byte_len() == 0:
         return 0
-    unsafe:
-        return pe_pwrite(fd, s, 0, s.byte_len(), off)
-    return -1
+    return 0 if write_at(fd, raw_bytes(s), off).is_ok() else -1
 
 def regular_size(path: str) -> int:
     """A regular file's size (a link followed).
@@ -319,9 +333,9 @@ def regular_size(path: str) -> int:
     path: the file.
     returns: the size, -1 when the path is not a regular file.
     """
-    unsafe:
-        return pe_regular_size(path)
-    return -1
+    if not is_file(path):
+        return -1
+    return file_size(path).unwrap_or(-1)
 
 def random_token() -> str:
     """A random token (16 hex digits).
@@ -1011,7 +1025,6 @@ def new_port(argv: list[str], label: str) -> Port:
     label: what it reaches, for the messages.
     returns: the port (not dialed yet: the first `tick` does).
     """
-    ignore_sigpipe()
     var p = Port()
     p.argv = argv.clone()
     p.label = label

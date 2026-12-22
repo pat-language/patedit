@@ -21,7 +21,7 @@ cut it and mend it as a network failure would.
 from std.time import perf_counter
 from server import Server, new_server
 from proto import unframe, K_HELLO, K_ACK
-from stream import Port, Wire, make_pipe, fd_nonblock, random_token, ignore_sigpipe, BEAT, HEARTBEAT
+from stream import Port, Wire, make_pipe, fd_nonblock, random_token, BEAT, HEARTBEAT
 
 class Loss:
     """How a link mistreats frames, each decided at random (a fixed seed:
@@ -406,7 +406,6 @@ def pipe_link(root: str, loss: own Loss) -> Link:
         not).
     returns: the link, its pipes mended.
     """
-    ignore_sigpipe()
     var l = test_link(root, move loss)
     var p = Port()
     p.threaded = false
