@@ -54,6 +54,15 @@ def __sh(cmd: str) -> str:
     """
     return run_process(["/bin/sh", "-c", cmd]).unwrap().out.trim()
 
+def __mode(path: str) -> str:
+    """A file's permissions (GNU's `stat`, else the BSDs' and macOS's:
+    GNU's takes `-f` for the file system and prints it).
+
+    path: the file.
+    returns: them, in octal.
+    """
+    return __sh("stat -c %a " + path + " 2>/dev/null || stat -f %Lp " + path)
+
 def test_open_policy():
     """Only the listed documents and media open, whatever the case of
     their extension; anything else is shown in the Finder on a Mac and
@@ -105,10 +114,14 @@ def test_open_policy():
     # a name with / keeps its last component
     assert clean_name("../../etc/x.pdf") == "x.pdf"
     assert clean_name("dir/") == "file"
-    assert clean_name("a/b\x07c\x1b.pdf") == "bc.pdf"
+    assert clean_name("a/b\ac\x1b.pdf") == "bc.pdf"
     assert ext_of("../x.terminal/y.PDF") == "pdf"
     # addresses: http, https and mailto
-    assert address_ok("https://example.org/") and address_ok("HTTP://example.org") and address_ok("mailto:a@example.org")
+    assert (
+        address_ok("https://example.org/")
+        and address_ok("HTTP://example.org")
+        and address_ok("mailto:a@example.org")
+    )
     assert not address_ok("ftp://example.org/")
     assert not address_ok("file:///etc/passwd")
     assert not address_ok("javascript:alert(1)")
@@ -143,9 +156,9 @@ def __fetches(conn: var Conn, root: str, base: str):
     assert __bytes_of(got[0]) == __bytes_of(root + "/blob.bin")
     # private: the copy 0600, its directory and the base 0700
     var dir = got[0].byte_slice(0, got[0].byte_len() - 9)
-    assert __sh("stat -f %Lp " + got[0] + " 2>/dev/null || stat -c %a " + got[0]) == "600"
-    assert __sh("stat -f %Lp " + dir + " 2>/dev/null || stat -c %a " + dir) == "700"
-    assert __sh("stat -f %Lp " + base + " 2>/dev/null || stat -c %a " + base) == "700"
+    assert __mode(got[0]) == "600"
+    assert __mode(dir) == "700"
+    assert __mode(base) == "700"
     if is_mac():
         assert __sh("xattr -p com.apple.quarantine " + got[0]).starts_with("0081;")
     var e = __fetch_all(conn, root, base, "empty.txt")
@@ -187,7 +200,9 @@ def test_paste_upload_naming():
     var png = __bytes_of(root + "/shot.png")
     watch_start(root, 0)
     var dir = env_var("XDG_CACHE_HOME").unwrap() + "/patedit/paste"
-    var sha = __sh("(shasum -a 256 " + root + "/shot.png 2>/dev/null || sha256sum " + root + "/shot.png) | cut -d' ' -f1")
+    var sha = __sh(
+        "(shasum -a 256 " + root + "/shot.png 2>/dev/null || sha256sum " + root + "/shot.png) | cut -d' ' -f1",
+    )
     assert paste_name(png) == sha + ".png"
     var conns = [
         Conn(local_link(root)),
@@ -207,7 +222,7 @@ def test_paste_upload_naming():
         upload_to_end(conns[k], again)
         assert again.done and again.path == u.path
         assert len(conns[k].replies) == 0
-    assert __sh("stat -f %Lp " + dir + " 2>/dev/null || stat -c %a " + dir) == "700"
+    assert __mode(dir) == "700"
     assert not exists(u_part(dir, sha))
     # an image older than 7 days goes with the next paste
     __sh("touch -t 202001010000 " + dir + "/" + sha + ".png")
@@ -261,10 +276,10 @@ def __until_idle(a: var App, t: var Terminal):
 
 def test_remote_files_open_here():
     """In a remote project (a stream link), a binary file opened is fetched
-    here and opened (a PDF), or shown in the Finder and never opened (a
-    `.terminal`), always quarantined on a Mac; addresses other than http,
-    https and mailto are refused; an image pasted into a terminal types
-    its path on the server."""
+    here and opened (a PDF), or never opened (a `.terminal`: shown in the
+    Finder on a Mac, refused elsewhere), always quarantined on a Mac;
+    addresses other than http, https and mailto are refused; an image
+    pasted into a terminal types its path on the server."""
     var root = scratch([("notes.txt", "hello\n")])
     __sh("printf '%%PDF-1.4\\000\\001' > " + root + "/report.pdf")
     __sh("printf '<?xml\\000' > " + root + "/x.terminal")
@@ -282,17 +297,29 @@ def test_remote_files_open_here():
     assert a.open_file("report.pdf") == -1
     __until_idle(a, t)
     var lines = read_file(log).unwrap().trim().split("\n")
-    assert len(lines) == 1 and lines[0].starts_with(base + "/") and lines[0].ends_with("/report.pdf"), lines[0]
+    assert (
+        len(lines) == 1
+        and lines[0].starts_with(base + "/")
+        and lines[0].ends_with("/report.pdf")
+    ), lines[0]
     assert __bytes_of(lines[0]) == __bytes_of(root + "/report.pdf")
     assert a.message.contains("opened report.pdf"), a.message
     assert a.open_file("x.terminal") == -1
     __until_idle(a, t)
     lines = read_file(log).unwrap().trim().split("\n")
-    assert len(lines) == 2
-    if is_mac():
-        assert lines[1].starts_with("-R " + base + "/") and lines[1].ends_with("/x.terminal"), lines[1]
+    if not is_mac():
+        assert len(lines) == 1
+        assert a.message.contains("not opened: x.terminal"), a.message
+    else:
+        assert len(lines) == 2
+        assert (
+            lines[1].starts_with("-R " + base + "/")
+            and lines[1].ends_with("/x.terminal")
+        ), lines[1]
         assert a.message.contains("shown in the Finder"), a.message
-        assert __sh("xattr -p com.apple.quarantine " + lines[1].byte_slice(3, lines[1].byte_len())).starts_with("0081;")
+        assert __sh("xattr -p com.apple.quarantine " + lines[1].byte_slice(3, lines[1].byte_len())).starts_with(
+            "0081;",
+        )
     # addresses
     a.open_external("https://example.org/", "https://example.org/")
     assert read_file(log).unwrap().contains("https://example.org/\n")

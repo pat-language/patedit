@@ -8,7 +8,15 @@ from std.process import run_process, env_var, set_env
 from patty.term import headless, Terminal
 from patedit.app import App, Options, new_app_on
 from patedit.transport import Loss, Link, local_link, pipe_link, stream_link
-from patedit.stream import new_port, listen_unix, fd_close, signal_pid, wall_clock, SILENCE
+from patedit.stream import (
+    new_port,
+    hello_frame,
+    listen_unix,
+    fd_close,
+    signal_pid,
+    wall_clock,
+    SILENCE,
+)
 from patedit.serve import socket_path, run_dir, project_key, list_projects
 from patedit.remote import parse_target, parse_projects, narrow, system_name, shell_quote
 from patedit.watcher import watch_start, watch_scan
@@ -172,6 +180,27 @@ def test_terminal_input_held_then_refused_past_the_bound():
     a.conn.link.mend()
     assert __until(a, t, "held-25")
     a.close_terms()
+
+def test_a_failed_write_keeps_the_last_words():
+    """A command that stops reading, then says why it ends: the write
+    that fails first does not hide what it said."""
+    var p = new_port(
+        ["/bin/sh", "-c", "exec <&-; sleep 0.3; echo cannot reach it >&2; exit 255"],
+        "nowhere",
+    )
+    p.tick(100.0)
+    var k = 0
+    var broken = false
+    while p.phase == "dialing" and k < 5000:
+        p.send([hello_frame("again")], 100.0)
+        broken = broken or p.wire.dead
+        p.take(100.0)
+        p.tick(100.0)
+        sleep_ms(2)
+        k += 1
+    assert broken and p.phase == "down"
+    assert p.why == "connection to nowhere closed: cannot reach it", p.why
+    p.close()
 
 def test_retries_grow_to_5_s_and_go_at_once_after_sleep():
     """A command that cannot reach the server is started again after 0,

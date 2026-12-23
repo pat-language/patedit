@@ -66,6 +66,9 @@ POLL_OUT = 4
 # a frame is sent at least this often (seconds): the heartbeat
 BEAT = 1.0
 
+# once a write failed, how long the reading task has to bring what the
+# other end said last (its goodbye, the command's stderr)
+LAST_WORDS = 1.0
 # a connection that brought no frame for this long is dead
 SILENCE = 3.0
 
@@ -653,6 +656,8 @@ class Port:
     next_try: when the next attempt is made.
     attempts: the attempts since the connection went down.
     dialed_at: when the last attempt began.
+    broken_at: when a write first failed on this connection (-1.0: none
+        did).
     connected_at: when the connection last came up.
     down_at: when it last went down.
     connections: how many times it came up.
@@ -684,6 +689,7 @@ class Port:
     next_try: float = 0.0
     attempts: int = 0
     dialed_at: float = 0.0
+    broken_at: float = -1.0
     connected_at: float = 0.0
     down_at: float = 0.0
     connections: int = 0
@@ -726,6 +732,7 @@ class Port:
         self.wire.wfd = wfd
         self.wire.last_rx = now
         self.dialed_at = now
+        self.broken_at = -1.0
         self.phase = "dialing"
         if self.threaded:
             if self.note_r < 0:
@@ -833,6 +840,25 @@ class Port:
         self.next_try = now + self.delay
         self.delay = RETRY_FIRST if self.delay <= 0.0 else min(RETRY_MOST, self.delay * 2.0)
 
+    def __closed(var self, now: float):
+        """The other end is gone. A write may fail before the reading
+        task took what the other end said last (its goodbye, the
+        command's stderr): the connection is down once that task reached
+        the end and all it brought was looked at, or after `LAST_WORDS`.
+
+        now: the time.
+        """
+        if self.threaded:
+            if self.broken_at < 0.0:
+                self.broken_at = now
+            var read = self.eof.load() == 1
+            if read:
+                var g = self.inbox.lock()
+                read = len(g) == 0
+            if not read and now - self.broken_at < LAST_WORDS:
+                return
+        self.__down(now, "connection to " + self.label + " closed")
+
     def gone(var self, why: str):
         """End the connection for good (detached, or the server ended).
 
@@ -937,7 +963,7 @@ class Port:
                 out.append(f)
         if self.phase == "up" or self.phase == "dialing":
             if self.wire.dead:
-                self.__down(now, "connection to " + self.label + " closed")
+                self.__closed(now)
             elif self.phase == "up" and now - self.wire.last_rx > SILENCE:
                 self.__down(now, f"no answer from {self.label} for {int(SILENCE)} s")
             elif self.phase == "dialing" and now - self.dialed_at > DIAL_WAIT:
@@ -959,7 +985,7 @@ class Port:
         if self.phase == "up" and now - self.wire.last_tx >= BEAT:
             self.wire.send(HEARTBEAT, now)
         if not self.wire.flush():
-            self.__down(now, "connection to " + self.label + " closed")
+            self.__closed(now)
 
     def take_resumed(var self) -> bool:
         """Whether a connection resumed the session since the last call.
